@@ -1,0 +1,12 @@
+{
+  "name": "ミニ四駆AI モニター",
+  "short_name": "ミニ四駆AI",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#191e28",
+  "theme_color": "#191e28",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

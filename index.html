@@ -1,0 +1,666 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ミニ四駆AI モニター</title>
+<meta name="theme-color" content="#191e28">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<!--
+  ミニ四駆AI 走行モニター（スマホ版。PC の iikannji2.py と同じものを見る）
+    ・Android の Chrome で開く（https のページか localhost。Chrome 137 以降）
+    ・Arduino Nano（HC-06）と Pico W（Pico_BT）は Bluetooth クラシック → 「Nano・Pico W」ボタン
+      先に Android の設定 → Bluetooth で、HC-06 / Pico_BT とペアリングしておく
+    ・M5StampS3 は BLE → 「M5」ボタン（ペアリングはいらない）
+    ・つないだら、PC と同じく「MON:1」「CRS?」を送り、マイコンが「CRS:」の行でコースを返す。
+      走っている間は「BLK:」の行（位置・速さ・センサー）が来る
+    ・PC の Chrome / Edge で http://localhost から開いても使える（COM ポートか BLE でつなぐ）
+-->
+<style>
+:root{color-scheme:dark;--bg:#191e28;--panel:#232a37;--line:#3a4558;--ink:#e8edf5;--dim:#9aa6b8;--accent:#ffb02e;--ok:#46dc96;--bad:#ff5a6e}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,"Noto Sans JP","Hiragino Sans","Yu Gothic UI",sans-serif;overflow-x:clip}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 12px 6px}
+h1{font-size:19px;margin:0;font-weight:800;letter-spacing:.02em}
+#chip{font-size:13px;padding:3px 10px;border-radius:99px;background:#39404d;color:var(--dim)}
+#chip.on{background:#174a37;color:var(--ok)}#chip.wait{background:#4d3a12;color:var(--accent)}
+main{display:grid;gap:10px;padding:0 10px 16px;max-width:1400px;margin:0 auto}
+@media(min-width:900px){main{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);align-items:start}}
+section{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px}
+h2{font-size:14px;margin:0 0 6px;color:var(--dim);font-weight:700}
+button,input{font:inherit;color:inherit}
+button{min-height:44px;border-radius:8px;border:1px solid #4a5568;background:#2e3747;padding:0 12px;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:1px}
+button:disabled{opacity:.4;cursor:default}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
+#bStart{background:#1f6b48;border-color:#2c8f61;font-weight:800}
+#bStop{background:#8a2333;border-color:#b23246;font-weight:800}
+#note{font-size:13px;color:var(--accent);min-height:1.5em;margin:6px 2px 0}
+canvas{display:block;width:100%}
+#course{aspect-ratio:3/2;background:#151a23;border-radius:8px}
+#stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:8px}
+#stats div{background:#1b212c;border-radius:6px;padding:4px 7px}
+#stats b{display:block;font-size:12px;color:var(--dim);font-weight:600}
+#stats span{font-size:17px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+#stats span small{font-size:12px;font-weight:600;color:var(--dim)}
+#course-txt{font-size:13px;color:var(--dim);margin:6px 2px 0;overflow-wrap:anywhere}
+form{display:flex;gap:8px;margin-top:8px}
+form input{flex:1;min-height:44px;font-size:16px;border-radius:8px;border:1px solid #4a5568;background:#151a23;padding:0 10px}
+.quick{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.quick button{min-height:38px;font-size:14px}
+#prob{height:170px}
+.sens{height:118px;margin-top:6px}
+#log{height:150px;overflow:auto;margin:0;font:12px/1.45 ui-monospace,Consolas,monospace;background:#151a23;border-radius:6px;padding:6px 8px;white-space:pre-wrap;overflow-wrap:anywhere;color:#cfd6e2}
+.rec{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;font-size:13px;color:var(--dim)}
+#bRec.on{background:#8a2333;border-color:#b23246;color:#fff}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <h1>ミニ四駆AI モニター</h1>
+  <span id="chip">つないでいません</span>
+</header>
+<main>
+  <div style="display:grid;gap:10px">
+    <section>
+      <h2>車につなぐ</h2>
+      <div class="row">
+        <button id="bSerial">Nano・Pico W</button>
+        <button id="bBle">M5</button>
+        <button id="bDemo">デモ</button>
+        <button id="bClose" disabled>切る</button>
+      </div>
+      <p id="note"></p>
+    </section>
+    <section>
+      <canvas id="course"></canvas>
+      <div id="stats">
+        <div><b>ブロック</b><span id="vBlk">-</span></div>
+        <div><b>周</b><span id="vLap">-</span></div>
+        <div><b>位置</b><span id="vS">-</span></div>
+        <div><b>ばらつき</b><span id="vSig">-</span></div>
+        <div><b>確信度</b><span id="vPrb">-</span></div>
+        <div><b>モーター</b><span id="vSpd">-</span></div>
+        <div><b>速さ</b><span id="vVel">-</span></div>
+        <div><b>方位</b><span id="vHdg">-</span></div>
+      </div>
+      <p id="course-txt">コース: マイコンから受け取るのを待っています</p>
+    </section>
+    <section>
+      <div class="row">
+        <button id="bStart" disabled>スタート / 一時停止</button>
+        <button id="bStop" disabled>止める</button>
+      </div>
+      <form id="cmdForm">
+        <input id="cmd" placeholder="コマンド（例 SPD:W=100）" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="send">
+        <button id="bSend" disabled>送る</button>
+      </form>
+      <div class="quick" id="quick"></div>
+    </section>
+  </div>
+  <div style="display:grid;gap:10px">
+    <section>
+      <h2 id="probTitle">ブロックにいる確率</h2>
+      <canvas id="prob"></canvas>
+    </section>
+    <section>
+      <h2>センサー（赤 X・緑 Y・青 Z）</h2>
+      <canvas class="sens" id="sACC"></canvas>
+      <canvas class="sens" id="sGYR"></canvas>
+      <canvas class="sens" id="sMAG"></canvas>
+    </section>
+    <section>
+      <h2>マイコンからのメッセージ</h2>
+      <pre id="log"></pre>
+      <div class="rec">
+        <button id="bRec">記録する</button>
+        <button id="bCsv" disabled>記録を保存（CSV）</button>
+        <span id="recInfo">記録 0 行</span>
+      </div>
+    </section>
+  </div>
+</main>
+<script>
+{
+// ===================== コース（iikannji2.py と同じ作り方） =====================
+const LANE_M = 0.115;          // 周回ごとにずらす幅 [m]
+const START_HDG = 180;         // ブロック 0 の向き（画面で左向き）
+const COLORS = {straight:'#ebebf0', red:'#dc2828', blue:'#195ad2', slope:'#eba032', bridge:'#965fcd'};
+const rad = d => d * Math.PI / 180;
+
+function parseCourse(line){
+  const parts = line.slice(4).split('|');
+  const kv = {};
+  for (const p of parts.slice(1)) { const i = p.indexOf(':'); if (i > 0) kv[p.slice(0, i).trim()] = p.slice(i + 1).trim(); }
+  const pattern = parts[0].trim();
+  const codes = [...pattern.toUpperCase()].filter(c => !' \t\r\n,'.includes(c));
+  return {pattern, codes, slen: parseFloat(kv.SLEN) || 0.539, rad: parseFloat(kv.RAD) || 0.5455,
+          lap: parseInt(kv.LAP, 10) || codes.length};
+}
+
+function buildGeom(info){
+  const n = info.codes.length;
+  if (!n) return null;
+  const lap = Math.max(1, Math.min(info.lap, n));
+  const segs = [];
+  let x = 0, y = 0, th = START_HDG, s = 0;
+  for (const c of info.codes) {
+    const t = c === 'L' ? -1 : (c === 'R' ? 1 : 0);
+    if (t === 0) {
+      segs.push({t, x, y, th, len: info.slen, start: s, code: c});
+      x += info.slen * Math.cos(rad(th)); y += info.slen * Math.sin(rad(th));
+      s += info.slen;
+    } else {
+      const len = info.rad * Math.PI / 4;
+      const cx = x + info.rad * Math.cos(rad(th + 90 * t)), cy = y + info.rad * Math.sin(rad(th + 90 * t));
+      const phi0 = th - 90 * t;
+      segs.push({t, x, y, th, len, start: s, code: c, cx, cy, phi0});
+      x = cx + info.rad * Math.cos(rad(phi0 + 45 * t)); y = cy + info.rad * Math.sin(rad(phi0 + 45 * t));
+      th += 45 * t;
+      s += len;
+    }
+  }
+  const g = {segs, rad: info.rad, lap, rings: Math.ceil(n / lap), total: s};
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (let i = 0; i < n; i++) for (const f of [0, .5, 1]) for (const side of [-.5, .5]) {
+    const [px, py] = worldPoint(g, i, f, ringOffset(g, i) + side * LANE_M);
+    x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py);
+  }
+  g.box = {x0, x1, y0, y1};
+  return g;
+}
+
+const ringOffset = (g, i) => (Math.floor(i / g.lap) - (g.rings - 1) / 2) * LANE_M;
+
+function worldPoint(g, i, f, off){
+  const sg = g.segs[i];
+  f = Math.max(0, Math.min(1, f));
+  if (sg.t === 0) {
+    const a = rad(sg.th);
+    return [sg.x + f * sg.len * Math.cos(a) - off * Math.sin(a), sg.y + f * sg.len * Math.sin(a) + off * Math.cos(a)];
+  }
+  const r = g.rad - sg.t * off, phi = rad(sg.phi0 + 45 * sg.t * f);
+  return [sg.cx + r * Math.cos(phi), sg.cy + r * Math.sin(phi)];
+}
+
+function blockType(code, t){
+  if ('WVAD'.includes(code)) return 'slope';
+  if (code === 'O') return 'bridge';
+  return t < 0 ? 'red' : (t > 0 ? 'blue' : 'straight');
+}
+
+function erf(x){
+  const sg = Math.sign(x); x = Math.abs(x);
+  const t = 1 / (1 + 0.3275911 * x);
+  return sg * (1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x));
+}
+
+// 推定位置 s ± ばらつき sig から、各ブロックにいる確率（PRBS が来ないマイコン用。iikannji2.py と同じ）
+function probsFromS(g, s, sig){
+  sig = Math.max(0.02, sig);
+  const k = sig * Math.SQRT2;
+  const p = g.segs.map(sg => {
+    let v = 0;
+    for (const w of [-1, 0, 1]) { const a = sg.start + w * g.total - s; v += 0.5 * (erf((a + sg.len) / k) - erf(a / k)); }
+    return v;
+  });
+  const tot = p.reduce((a, b) => a + b, 0);
+  return tot > 0 ? p.map(v => v / tot) : p;
+}
+
+// ===================== 受け取ったデータ =====================
+const st = {info: null, geom: null, blk: null, lap: null, name: '', prb: null, spd: null, vel: null, s: null, sig: null, hdg: null, probs: [], fromPrbs: false};
+const HIST = 180;
+const sens = {ACC: [[], [], []], GYR: [[], [], []], MAG: [[], [], []]};
+const sensLast = {ACC: null, GYR: null, MAG: null};
+let dirty = true;
+
+const $ = id => document.getElementById(id);
+const logEl = $('log');
+const logLines = [];
+function log(text){
+  const t = new Date();
+  const hh = String(t.getHours()).padStart(2, '0'), mm = String(t.getMinutes()).padStart(2, '0'), ss = String(t.getSeconds()).padStart(2, '0');
+  logLines.push(`${hh}:${mm}:${ss} ${text}`);
+  if (logLines.length > 120) logLines.splice(0, logLines.length - 120);
+  const atEnd = logEl.scrollTop + logEl.clientHeight >= logEl.scrollHeight - 20;
+  logEl.textContent = logLines.join('\n');
+  if (atEnd) logEl.scrollTop = logEl.scrollHeight;
+}
+function note(text){ $('note').textContent = text || ''; }
+
+function applyCourse(line){
+  const info = parseCourse(line);
+  const g = buildGeom(info);
+  if (!g) return;
+  const changed = !st.info || st.info.pattern !== info.pattern || st.info.slen !== info.slen || st.info.rad !== info.rad || st.info.lap !== info.lap;
+  st.info = info; st.geom = g; courseOk = true;
+  const pat = info.pattern.length > 40 ? info.pattern.slice(0, 38) + '…' : info.pattern;
+  $('course-txt').textContent = `コース: ${pat}（${info.codes.length} ブロック / 1 周 ${Math.min(info.lap, info.codes.length)} / 全長 ${g.total.toFixed(2)} m）`;
+  $('probTitle').textContent = `${info.codes.length} ブロックにいる確率`;
+  // コースの形に合わせて、コースを描く所の縦横を決める（横長のコースなら低く）
+  const asp = (g.box.x1 - g.box.x0) / Math.max(0.3, g.box.y1 - g.box.y0);
+  cvCourse.style.aspectRatio = String(Math.max(1, Math.min(2.4, asp * 0.95)));
+  car = null;
+  if (changed) log(`コースを受け取りました: ${info.pattern}`);
+  setChip();
+  dirty = true;
+}
+
+function applyBlk(line){
+  const d = {};
+  for (const p of line.split(',')) { const i = p.indexOf(':'); if (i > 0) d[p.slice(0, i).trim()] = p.slice(i + 1).trim(); }
+  const num = k => (k in d && d[k] !== '' && isFinite(+d[k])) ? +d[k] : null;
+  st.blk = num('BLK'); st.lap = num('LAP'); st.name = d.NAME || '';
+  st.spd = num('SPD'); st.vel = num('VEL'); st.s = num('S'); st.sig = num('SIG'); st.hdg = num('HDG');
+  st.prb = num('PRB');
+  for (const k of ['ACC', 'GYR', 'MAG']) {
+    if (!d[k]) continue;
+    const v = d[k].split('_').map(Number);
+    if (v.length !== 3 || v.some(x => !isFinite(x))) continue;
+    sensLast[k] = v;
+    v.forEach((x, a) => { const h = sens[k][a]; h.push(x); if (h.length > HIST) h.shift(); });
+  }
+  if (d.PRBS) {
+    st.probs = d.PRBS.split(';').filter(x => x.trim() !== '').map(x => Math.max(0, Math.min(1, +x || 0)));
+    st.fromPrbs = true;
+  } else if (st.geom && st.s !== null && st.sig !== null) {
+    st.probs = probsFromS(st.geom, st.s, st.sig);
+    st.fromPrbs = false;
+    if (st.blk !== null && st.blk < st.probs.length) st.prb = st.probs[st.blk];
+  }
+  if (recording) record();
+  dirty = true;
+}
+
+function handleLine(line){
+  let k = line.indexOf('CRS:');
+  if (k >= 0 && line.indexOf('BLK:') < 0) { try { applyCourse(line.slice(k)); } catch (e) { log('コースが読めません: ' + line.slice(0, 80)); } return; }
+  k = line.indexOf('BLK:');
+  if (k >= 0) { try { applyBlk(line.slice(k)); } catch (e) { /* 壊れた行は読み飛ばす */ } return; }
+  const t = line.trim();
+  // Nano の 43 バイト（MON:1 になる前）などの、文字でない行は出さない
+  if (t && !/[\u0000-\u0008\u000e-\u001f�]/.test(t)) log(t);
+}
+
+let rxText = '';
+function feed(text){
+  rxText += text;
+  let i;
+  while ((i = rxText.indexOf('\n')) >= 0) { handleLine(rxText.slice(0, i).replace(/\r$/, '')); rxText = rxText.slice(i + 1); }
+  if (rxText.length > 8192) rxText = rxText.slice(-2048);
+}
+
+// ===================== つなぐ =====================
+const enc = new TextEncoder();
+let link = null, courseOk = false, askTimer = null, writeQ = Promise.resolve();
+
+function send(text){
+  if (!link) return Promise.resolve();
+  const l = link;
+  writeQ = writeQ.then(() => l.write(text)).catch(e => note('送れませんでした: ' + (e && e.message || e)));
+  return writeQ;
+}
+
+function setChip(){
+  const c = $('chip');
+  if (!link) { c.className = ''; c.textContent = 'つないでいません'; return; }
+  c.className = courseOk ? 'on' : 'wait';
+  c.textContent = courseOk ? `つながっています（${link.kind}）` : `つながりました（${link.kind}）・コース待ち`;
+}
+
+function setButtons(){
+  const on = !!link;
+  for (const id of ['bSerial', 'bBle', 'bDemo']) $(id).disabled = on;
+  for (const id of ['bClose', 'bStart', 'bStop', 'bSend']) $(id).disabled = !on;
+  document.querySelectorAll('#quick button').forEach(b => b.disabled = !on);
+}
+
+function onConnected(l){
+  link = l; courseOk = false; rxText = '';
+  setChip(); setButtons(); note('');
+  log(`つながりました（${l.kind}）`);
+  const ask = () => { if (link && !courseOk) send('MON:1\nCRS?\n'); };
+  ask();
+  askTimer = setInterval(ask, 2000);
+  keepAwake(true);
+}
+
+function onDisconnected(){
+  if (!link) return;
+  const kind = link.kind;
+  link = null;
+  clearInterval(askTimer);
+  setChip(); setButtons();
+  log(`切れました（${kind}）`);
+  keepAwake(false);
+}
+
+async function connectSerial(){
+  if (!('serial' in navigator)) { note('この Chrome では Bluetooth クラシックが使えません。Android の Chrome（137 以降）で、https か localhost のページとして開いてください。'); return; }
+  let port;
+  try { port = await navigator.serial.requestPort(); } catch (e) { note('つなぐ相手が選ばれませんでした（HC-06 や Pico_BT は、先に Android の Bluetooth 設定でペアリングしておく）'); return; }
+  note('つないでいます…');
+  try { await port.open({baudRate: 9600}); } catch (e) { note('ひらけませんでした: ' + e.message + '（車の電源と、ほかのアプリがつないでいないかを確かめてください）'); return; }
+  const writer = port.writable.getWriter();
+  const reader = port.readable.getReader();
+  let closing = false;
+  const dec = new TextDecoder();
+  const loop = (async () => {
+    try {
+      for (;;) {
+        const {value, done} = await reader.read();
+        if (done) break;
+        if (value) feed(dec.decode(value, {stream: true}));
+      }
+    } catch (e) {
+      if (!closing) note('切れました: ' + e.message);
+    } finally {
+      try { reader.releaseLock(); } catch (e) {}
+      try { writer.releaseLock(); } catch (e) {}
+      try { await port.close(); } catch (e) {}
+      onDisconnected();
+    }
+  })();
+  onConnected({kind: 'Bluetooth', write: t => writer.write(enc.encode(t)),
+    close: async () => { closing = true; try { await reader.cancel(); } catch (e) {} await loop; }});
+}
+
+const NUS = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+const NUS_RX = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';   // スマホ → M5
+const NUS_TX = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';   // M5 → スマホ
+
+async function connectBle(){
+  if (!navigator.bluetooth) { note('この Chrome では BLE が使えません。Android の Chrome で、https か localhost のページとして開いてください。'); return; }
+  let dev;
+  try { dev = await navigator.bluetooth.requestDevice({filters: [{namePrefix: 'M5Stamp'}], optionalServices: [NUS]}); }
+  catch (e) { note('つなぐ相手が選ばれませんでした（M5 の電源が入っているか、ほかでつないでいないかを確かめてください）'); return; }
+  note('つないでいます…');
+  try {
+    const server = await dev.gatt.connect();
+    const svc = await server.getPrimaryService(NUS);
+    const tx = await svc.getCharacteristic(NUS_TX);
+    const rx = await svc.getCharacteristic(NUS_RX);
+    const dec = new TextDecoder();
+    tx.addEventListener('characteristicvaluechanged', e => feed(dec.decode(e.target.value, {stream: true})));
+    await tx.startNotifications();
+    let closing = false;
+    const l = {kind: 'BLE',
+      write: async t => { const b = enc.encode(t); for (let i = 0; i < b.length; i += 20) await rx.writeValueWithResponse(b.slice(i, i + 20)); },
+      close: async () => { closing = true; try { dev.gatt.disconnect(); } catch (e) {} onDisconnected(); }};
+    dev.addEventListener('gattserverdisconnected', () => { if (link === l) { if (!closing) note('BLE が切れました'); onDisconnected(); } });
+    onConnected(l);
+  } catch (e) {
+    note('つなげませんでした: ' + e.message);
+    try { dev.gatt.disconnect(); } catch (er) {}
+  }
+}
+
+async function disconnect(){
+  if (!link) return;
+  const l = link;
+  await send('cmds\n');   // 切る前に車を止める（PC の iikannji2.py と同じ）
+  try { await l.close(); } catch (e) {}
+  onDisconnected();
+}
+
+// ===================== デモ（車がなくても画面を確かめられる） =====================
+function startDemo(){
+  const pattern = 'SWVLLLLSSSSLLLLS,SWVLLLLSSSSLLLLS,SWVLLLLAODSLLLLS';
+  const info = parseCourse('CRS:' + pattern + '|SLEN:0.539|RAD:0.5455|LAP:16');
+  const g = buildGeom(info);
+  const speed = c => 'SLR'.includes(c) ? 255 : 100;   // 3 台共通の初期値
+  let run = true, s = 0, v = 0, laps = 0, sig = 0.03, timer = null;
+  const out = t => setTimeout(() => feed(t + '\n'), 30);
+  const segAt = x => { let i = 0; while (i < g.segs.length - 1 && x >= g.segs[i].start + g.segs[i].len) i++; return i; };
+  const cmd = c => {
+    if (c === 'CRS?') out(`CRS:${pattern}|SLEN:0.5390|RAD:0.5455|LAP:16|N:${info.codes.length}`);
+    else if (c === 'MON:1') {}
+    else if (c === 'a') { run = !run; out(run ? '-> [SYSTEM] 自己位置推定・自動走行 スタート！（デモ）' : '-> [SYSTEM] 一時停止（デモ）'); }
+    else if (c === 'cmds') { run = false; out('-> モーター停止 & 自動走行オフ（デモ）'); }
+    else out(`受信コマンド: [${c}]（デモなので車には送っていません）`);
+  };
+  const step = () => {
+    const dt = 0.1, i = segAt(s), sg = g.segs[i];
+    const pwm = run ? speed(sg.code) : 0;
+    const vTo = 3.5 * pwm / 255;
+    const v0 = v;
+    v += (vTo - v) / (vTo >= v ? 0.25 : 0.5) * dt;
+    if (!run && v < 0.02) v = 0;
+    s += v * dt;
+    if (s >= g.total) { s -= g.total; laps++; }
+    const j = segAt(s), sj = g.segs[j];
+    sig = sj.t ? 0.03 : Math.min(3, sig + 0.1 * v * dt);
+    const f = (s - sj.start) / sj.len;
+    const hdg = ((sj.th + 45 * sj.t * f) % 360 + 360) % 360;
+    const n = () => (Math.random() - 0.5);
+    const pitch = sj.code === 'W' ? 9 : (sj.code === 'V' ? -9 : 0);
+    const acc = [(v - v0) / dt + 9.8 * Math.sin(rad(pitch)) + n() * 0.6, sj.t * v * v / g.rad + n() * 0.6, 9.8 * Math.cos(rad(pitch)) + n() * 0.4];
+    const gyr = [n() * 3, pitch ? n() * 20 : n() * 3, -sj.t * v / g.rad * 57.3 + n() * 4];
+    const mag = [30 * Math.cos(rad(hdg)) + n() * 2, 30 * Math.sin(rad(hdg)) + n() * 2, -40 + n() * 2];
+    const f3 = (a, k) => a.map(x => x.toFixed(k)).join('_');
+    out(`BLK:${j},LAP:${laps + 1},NAME:${sj.code},SPD:${pwm},VEL:${v.toFixed(2)},S:${s.toFixed(3)},SIG:${sig.toFixed(3)},G:3.50,HDG:${hdg.toFixed(1)},ACC:${f3(acc, 2)},GYR:${f3(gyr, 1)},MAG:${f3(mag, 1)}`);
+  };
+  timer = setInterval(step, 100);
+  onConnected({kind: 'デモ', write: async t => { t.split('\n').map(x => x.trim()).filter(Boolean).forEach(cmd); },
+    close: async () => { clearInterval(timer); }});
+}
+
+// ===================== 画面のボタン =====================
+$('bSerial').onclick = connectSerial;
+$('bBle').onclick = connectBle;
+$('bDemo').onclick = startDemo;
+$('bClose').onclick = disconnect;
+$('bStart').onclick = () => send('a\n');
+$('bStop').onclick = () => send('cmds\n');
+$('cmdForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const c = $('cmd').value.trim();
+  if (!c || !link) return;
+  send(c + '\n');
+  log('> ' + c);
+  $('cmd').value = '';
+});
+const QUICK = [['INFO', 'INFO'], ['コースを聞く', 'CRS?'], ['ブレーキなし', 'BRK:0'], ['ブレーキ 100 ms', 'BRK:100']];
+$('quick').innerHTML = QUICK.map(([label], i) => `<button type="button" data-i="${i}" disabled>${label}</button>`).join('');
+$('quick').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b || !link) return;
+  const c = QUICK[+b.dataset.i][1];
+  send(c + '\n'); log('> ' + c);
+});
+
+// ===================== 記録（PC の run_log と同じ列 + 速さなど） =====================
+let recording = false;
+const rec = [];
+const HEAD = ['Timestamp', 'Lap', 'BlockID', 'BlockName', 'Confidence(%)', 'MotorSpeed', 'ACC_X', 'ACC_Y', 'ACC_Z', 'GYR_X', 'GYR_Y', 'GYR_Z', 'MAG_X', 'MAG_Y', 'MAG_Z', 'S(m)', 'VEL(m/s)', 'SIG(m)', 'HDG(deg)'];
+const p2 = x => String(x).padStart(2, '0');
+function stamp(t, ms){ return `${t.getFullYear()}-${p2(t.getMonth() + 1)}-${p2(t.getDate())} ${p2(t.getHours())}:${p2(t.getMinutes())}:${p2(t.getSeconds())}` + (ms ? '.' + String(t.getMilliseconds()).padStart(3, '0') : ''); }
+function record(){
+  const z = [0, 0, 0];
+  const v = x => x === null ? '' : x;
+  rec.push([stamp(new Date(), true), v(st.lap), v(st.blk), st.name, st.prb === null ? '' : (st.prb * 100).toFixed(1), v(st.spd),
+    ...(sensLast.ACC || z), ...(sensLast.GYR || z), ...(sensLast.MAG || z), v(st.s), v(st.vel), v(st.sig), v(st.hdg)]);
+  if (rec.length % 10 === 1) $('recInfo').textContent = `記録 ${rec.length} 行`;
+}
+$('bRec').onclick = () => {
+  recording = !recording;
+  $('bRec').textContent = recording ? '記録をやめる' : '記録する';
+  $('bRec').classList.toggle('on', recording);
+  $('bCsv').disabled = rec.length === 0 && !recording;
+  $('recInfo').textContent = `記録 ${rec.length} 行`;
+};
+$('bCsv').onclick = () => {
+  if (!rec.length) return;
+  const q = x => { const t = String(x); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+  const csv = '﻿' + [HEAD, ...rec].map(r => r.map(q).join(',')).join('\r\n') + '\r\n';
+  const t = new Date();
+  const name = `run_log_${t.getFullYear()}${p2(t.getMonth() + 1)}${p2(t.getDate())}_${p2(t.getHours())}${p2(t.getMinutes())}${p2(t.getSeconds())}.csv`;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], {type: 'text/csv'}));
+  a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  note(`${name} を保存しました（${rec.length} 行。ダウンロードのフォルダ）`);
+};
+
+// ===================== 画面をつけたままにする =====================
+let wake = null;
+async function keepAwake(on){
+  try {
+    if (on && 'wakeLock' in navigator && !wake) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); }
+    if (!on && wake) { await wake.release(); wake = null; }
+  } catch (e) {}
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && link) keepAwake(true); });
+
+// ===================== 描く =====================
+const cvCourse = $('course'), cvProb = $('prob');
+const cvSens = {ACC: $('sACC'), GYR: $('sGYR'), MAG: $('sMAG')};
+function prep(cv){
+  const r = cv.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+  const w = Math.max(1, Math.round(r.width * d)), h = Math.max(1, Math.round(r.height * d));
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  const c = cv.getContext('2d');
+  c.setTransform(d, 0, 0, d, 0, 0);
+  c.clearRect(0, 0, r.width, r.height);
+  return [c, r.width, r.height];
+}
+
+let car = null, lastT = 0;
+function drawCourse(now){
+  const [c, W, H] = prep(cvCourse);
+  const g = st.geom;
+  if (!g) {
+    c.fillStyle = '#9aa6b8'; c.font = '14px system-ui,sans-serif'; c.textAlign = 'center';
+    c.fillText(link ? 'マイコンからコースを受け取るのを待っています…' : '上のボタンで車につないでください', W / 2, H / 2);
+    return;
+  }
+  const b = g.box, pad = 10;
+  const sc = Math.min((W - 2 * pad) / Math.max(0.3, b.x1 - b.x0), (H - 2 * pad) / Math.max(0.3, b.y1 - b.y0));
+  const ox = W / 2 - sc * (b.x0 + b.x1) / 2, oy = H / 2 - sc * (b.y0 + b.y1) / 2;
+  const P = ([x, y]) => [ox + sc * x, oy + sc * y];
+  const half = LANE_M * 0.46;
+  const lanePx = LANE_M * sc;
+  c.lineJoin = 'round';
+  g.segs.forEach((sg, i) => {
+    const off = ringOffset(g, i), steps = sg.t ? 10 : 1;
+    c.beginPath();
+    for (let k = 0; k <= steps; k++) { const [x, y] = P(worldPoint(g, i, k / steps, off - half)); k ? c.lineTo(x, y) : c.moveTo(x, y); }
+    for (let k = steps; k >= 0; k--) { const [x, y] = P(worldPoint(g, i, k / steps, off + half)); c.lineTo(x, y); }
+    c.closePath();
+    const type = blockType(sg.code, sg.t);
+    c.fillStyle = COLORS[type]; c.fill();
+    const cur = i === st.blk;
+    c.lineWidth = cur ? 3 : 1.2; c.strokeStyle = cur ? '#ffdc28' : '#3c414b'; c.stroke();
+    if (lanePx >= 9) {
+      const [mx, my] = P(worldPoint(g, i, 0.5, off));
+      c.fillStyle = type === 'straight' || type === 'slope' ? '#1e1e1e' : '#f0f0f0';
+      c.font = `700 ${Math.min(13, lanePx * 0.72).toFixed(1)}px system-ui,sans-serif`;
+      c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillText(String(i), mx, my);
+    }
+  });
+  // 車（マイコンが送るコース上の距離 S で描く。なめらかに追いかける）
+  if (st.blk !== null && st.s !== null && st.blk >= 0 && st.blk < g.segs.length) {
+    const sg = g.segs[st.blk];
+    const target = P(worldPoint(g, st.blk, sg.len > 0 ? (st.s - sg.start) / sg.len : 0, ringOffset(g, st.blk)));
+    const dt = Math.min(0.25, Math.max(0.001, (now - lastT) / 1000));
+    const a = 1 - Math.exp(-dt / 0.08);
+    if (!car || Math.hypot(target[0] - car[0], target[1] - car[1]) > W * 0.4) car = target.slice();
+    else { car[0] += (target[0] - car[0]) * a; car[1] += (target[1] - car[1]) * a; }
+    const r = Math.max(6, Math.min(11, lanePx * 0.55));
+    c.beginPath(); c.arc(car[0], car[1], r * 1.8, 0, 2 * Math.PI); c.lineWidth = 3; c.strokeStyle = '#ffd700'; c.stroke();
+    c.beginPath(); c.arc(car[0], car[1], r, 0, 2 * Math.PI); c.fillStyle = '#ff3250'; c.fill();
+  }
+}
+
+function drawProb(){
+  const [c, W, H] = prep(cvProb);
+  const g = st.geom, n = g ? g.segs.length : 0;
+  c.font = '12px system-ui,sans-serif'; c.textBaseline = 'alphabetic';
+  if (!n || !st.probs.length) { c.fillStyle = '#9aa6b8'; c.textAlign = 'left'; c.fillText('データを待っています…', 6, 20); return; }
+  const probs = st.probs.slice(0, n); while (probs.length < n) probs.push(0);
+  const L = 28, T = 6, gw = W - L - 6, gh = H - 44;
+  c.strokeStyle = '#414b5a'; c.lineWidth = 1; c.fillStyle = '#9aa6b8'; c.textAlign = 'right';
+  for (const f of [0, .5, 1]) { const y = T + gh - gh * f; c.beginPath(); c.moveTo(L, y); c.lineTo(L + gw, y); c.stroke(); c.fillText(f.toFixed(1), L - 4, y + 4); }
+  let mx = 0; probs.forEach((p, i) => { if (p > probs[mx]) mx = i; });
+  const slot = gw / n, bw = Math.max(1, slot - 1);
+  probs.forEach((p, i) => {
+    const h = Math.max(1, gh * p);
+    c.fillStyle = i === st.blk ? '#ffaa2d' : (i === mx ? '#46dc96' : '#509bdc');
+    c.fillRect(L + i * slot, T + gh - h, bw, h);
+  });
+  c.fillStyle = '#cdd7e6'; c.textAlign = 'center';
+  const stepL = Math.max(1, Math.ceil(n / Math.max(4, Math.floor(gw / 28))));
+  for (let i = 0; i < n; i += stepL) c.fillText(String(i), L + (i + 0.5) * slot, T + gh + 14);
+  c.textAlign = 'left'; c.fillStyle = '#e6e6f0';
+  const cp = st.blk !== null && st.blk < n ? probs[st.blk] : 0;
+  c.fillText(`今: ${st.blk ?? '-'}（${cp.toFixed(3)}）  いちばん高い: ${mx}（${probs[mx].toFixed(3)}）`, L, H - 6);
+  $('probTitle').textContent = `${n} ブロックにいる確率` + (st.fromPrbs ? '' : '（位置とばらつきから計算）');
+}
+
+const SENS_INFO = {ACC: ['加速度', 'm/s²', 10], GYR: ['ジャイロ', 'deg/s', 10], MAG: ['地磁気', 'µT', 50]};
+const AX = ['#ff6969', '#64dc8c', '#64aaff'];
+function drawSens(k){
+  const [c, W, H] = prep(cvSens[k]);
+  const [title, unit, floor] = SENS_INFO[k];
+  c.fillStyle = '#1b212c'; c.fillRect(0, 0, W, H);
+  c.font = '700 13px system-ui,sans-serif'; c.fillStyle = '#e8edf5'; c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+  c.fillText(`${title}（${unit}）`, 8, 16);
+  const last = sensLast[k];
+  c.font = '12px ui-monospace,Consolas,monospace'; c.fillStyle = '#cdd7e6';
+  c.fillText(last ? last.map((v, i) => 'XYZ'[i] + ':' + v.toFixed(k === 'ACC' ? 2 : 1).padStart(7)).join(' ') : '待っています…', 8, 32);
+  const top = 40, ph = H - top - 4, pw = W - 12, px = 6, cy = top + ph / 2;
+  const all = sens[k].flat();
+  const lim = Math.max(floor, Math.max(0, ...all.map(Math.abs)) * 1.15);
+  c.strokeStyle = '#414b5a'; c.lineWidth = 1;
+  for (const f of [-1, 0, 1]) { const y = cy - f * ph / 2; c.beginPath(); c.moveTo(px, y); c.lineTo(px + pw, y); c.stroke(); }
+  c.fillStyle = '#7f8a9c'; c.textAlign = 'right'; c.font = '11px system-ui,sans-serif';
+  c.fillText(lim.toFixed(0), W - 6, top + 11);
+  c.lineWidth = 1.8;
+  sens[k].forEach((h, a) => {
+    if (h.length < 2) return;
+    c.strokeStyle = AX[a]; c.beginPath();
+    h.forEach((v, i) => { const x = px + i * pw / (HIST - 1), y = cy - Math.max(-lim, Math.min(lim, v)) / lim * ph / 2; i ? c.lineTo(x, y) : c.moveTo(x, y); });
+    c.stroke();
+  });
+}
+
+// 数字と単位（単位は小さく）。値はマイコンから来た文字なので textContent で入れる
+function put(id, v, k, unit){
+  const el = $(id);
+  if (v === null || v === undefined) { el.textContent = '-'; return; }
+  el.textContent = typeof v === 'number' ? v.toFixed(k) : v;
+  if (unit) { const s = document.createElement('small'); s.textContent = ' ' + unit; el.appendChild(s); }
+}
+function drawStats(){
+  // Pico W の NAME は「Lap1: Straight」のように長いので、ブロックの文字（S・L など）だけを出す
+  const code = st.geom && st.blk !== null && st.blk < st.geom.segs.length ? st.geom.segs[st.blk].code : '';
+  put('vBlk', st.blk === null ? null : `${st.blk}`, 0, code);
+  put('vLap', st.lap, 0);
+  put('vS', st.s, 2, 'm');
+  put('vSig', st.sig, 2, 'm');
+  put('vPrb', st.prb === null ? null : st.prb * 100, 0, '%');
+  put('vSpd', st.spd, 0);
+  put('vVel', st.vel, 2, 'm/s');
+  put('vHdg', st.hdg, 0, '°');
+}
+
+new ResizeObserver(() => { dirty = true; }).observe(document.body);
+function frame(now){
+  // 車の印はなめらかに動かすので、つないでいる間は毎回描く。グラフはデータが来たときだけ
+  if (link || dirty) drawCourse(now);
+  if (dirty) { drawProb(); for (const k in cvSens) drawSens(k); drawStats(); dirty = false; }
+  lastT = now;
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+if (!window.isSecureContext) note('このページは https か localhost で開いてください（そうでないと Bluetooth が使えません）。デモは使えます。');
+if ('serviceWorker' in navigator && window.isSecureContext && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+</script>
+</body>
+</html>

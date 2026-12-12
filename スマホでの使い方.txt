@@ -1,0 +1,63 @@
+ミニ四駆AI モニター（スマホ版）の使い方
+
+PC の iikannji2.py と同じものを、Android のスマホの Chrome で見る。3 台（Arduino Nano・Pico W・M5StampS3）とも使える。
+このフォルダの index.html が画面。sw.js・manifest.webmanifest・icon.svg は、ホーム画面に置いたり電波がない所でひらくためのもの。
+（このテキストは使い方のメモ。置き場所に一緒に置いても、置かなくてもよい）
+
+
+■ いるもの
+  ・Android のスマホと Chrome（バージョン 137 以降。Chrome の「設定 → Chrome について」で分かる）
+  ・iPhone は使えない（iPhone の Safari / Chrome は Bluetooth をページから使えない）
+
+
+■ 1. 先にペアリングする（Nano と Pico W だけ。M5 はいらない）
+  Android の「設定 → Bluetooth → 新しいデバイスとペア設定」で
+    Arduino Nano … HC-06（PIN を聞かれたら 1234 か 0000）
+    Pico W       … Pico_BT
+  をペアリングしておく。
+
+
+■ 2. ページをひらく
+  Bluetooth を使うページは、https のアドレスか localhost でひらく決まりがある（ファイルをそのままひらいても Bluetooth は使えない）。
+  置き場所はどれか 1 つ:
+    A. GitHub Pages（無料）に、このフォルダのファイルを置く → https://〇〇.github.io/〇〇/ をスマホの Chrome でひらく
+    B. PC の Chrome / Edge で http://localhost からひらく（PC でも同じ画面が使える。COM7・COM8 か BLE でつなぐ）
+  一度ひらいたら、Chrome のメニュー →「ホーム画面に追加」で、アプリのように使える。
+  一度ひらけば、電波がない所でもひらける。
+
+  GitHub Pages に置く手順（PC のブラウザで。1 回だけ）
+    1) https://github.com にログインする（アカウントがなければ作る）
+    2) 右上の「+」→「New repository」
+         Repository name: mini4wd-monitor（ほかの名前でもよい）
+         Public を選ぶ（無料の GitHub Pages は Public のリポジトリだけ）→「Create repository」
+    3) できたページの「uploading an existing file」をクリック
+       → このフォルダの index.html・sw.js・manifest.webmanifest・icon.svg（とこのテキスト）を
+         まとめてドラッグして入れる →「Commit changes」
+    4) リポジトリの「Settings」→ 左の「Pages」
+         Source: Deploy from a branch、Branch: main と / (root) を選んで「Save」
+    5) 1〜2 分待つと、Pages の画面の上に https://（ユーザー名）.github.io/mini4wd-monitor/ が出る
+       → これをスマホの Chrome でひらく
+  あとでファイルを直したときは、3) の「Add file → Upload files」で同じ名前のファイルを入れ直す（上書きされる）。
+  Public なので、アドレスを知っている人は誰でもこの画面を見られる（画面だけで、車の設定や個人の情報は入っていない）。
+
+
+■ 3. つなぐ
+  ・Nano・Pico W … 「Nano・Pico W」ボタン → 出てきた一覧から HC-06 か Pico_BT を選ぶ
+  ・M5           … 「M5」ボタン → M5Stamp-S3-BLE を選ぶ
+  つながると、PC と同じく MON:1 と CRS? を送り、マイコンからコースが来て描かれる。
+  車がなくても「デモ」で画面を試せる（車には何も送らない）。
+
+
+■ 4. 画面
+  ・コース、車の位置、今のブロック・周・位置・ばらつき・確信度・モーター・速さ・方位
+  ・各ブロックにいる確率、加速度・ジャイロ・地磁気のグラフ
+  ・「スタート / 一時停止」= a、「止める」= cmds。コマンド（SPD:W=100、BRK:0 など）も打って送れる
+  ・「切る」を押すと、cmds を送って車を止めてから切る
+  ・「記録する」→「記録を保存（CSV）」で、PC の run_log と同じ形の CSV がダウンロードのフォルダに入る
+  ・つないでいる間は、スマホの画面が消えないようにしている
+
+
+■ うまくいかないとき
+  ・一覧に HC-06 / Pico_BT が出ない → ペアリングしたか、Chrome が 137 以降かを確かめる
+  ・M5 の行が途中で切れる → m5_sokudoichi.ino を書き込み直す（スマホに合わせて送り方を直した版）
+  ・PC の iikannji2.py や RT のツールがつないでいる間は、スマホからはつなげない（1 台ずつ）
