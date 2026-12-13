@@ -1,0 +1,1242 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ミニ四駆 自己位置推定モニタ（iPhone）</title>
+<meta name="theme-color" content="#eef0f3">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<!--
+  ミニ四駆 自己位置推定モニタ（iPhone 用）。PC の monitor.py と同じことをする画面
+    ・つなぐのは M5StampS3（M5Stamp-S3-BLE）だけ。コースは今のコース（ジャパンカップJr.サーキットの部品・片側 4 枚）だけ
+    ・monitor.py と同じもの:
+        コース図（推定位置・通った跡・減速を始める所 ◆ / 終える所 ◇）、状態の表示、速度・PWM と 旋回角速度・ピッチ角のグラフ（10 秒）
+        ボタン「開始/停止 (a)」「手押しテスト (t)」「リセット (r)」「停止 (cmds)」「内側・中央・外側スタート (lane0〜2)」
+        走行の設定（スライダーを動かして 0.4 秒たつと set キー 値 を送る）・自動学習の ON/OFF・設定を初期値に戻す（setdef）
+        走行ログ（つないでいる間、自動で記録。monitor.py と同じ形の CSV と「_設定.txt」）
+        デモ（monitor.py --demo と同じシミュレーション。真の位置も出す）、再生（monitor.py --replay と同じ）
+    ・iPhone の Safari / Chrome はページから Bluetooth が使えないので、車につなぐときは
+      Web Bluetooth が使えるアプリ（Bluefy など）か、Safari の拡張機能（WebBLE。iOS 26 以降）でひらく。デモと再生は Safari でも使える
+-->
+<style>
+:root{color-scheme:light;--bg:#eef0f3;--panel:#fff;--line:#d5d9e0;--ink:#1f2328;--dim:#5f6b7a}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,system-ui,"Hiragino Sans","Noto Sans JP",sans-serif;-webkit-text-size-adjust:100%}
+body{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+header{padding:10px 12px 4px}
+h1{font-size:18px;margin:0;font-weight:800}
+main{display:grid;gap:8px;padding:0 8px 28px;max-width:760px;margin:0 auto}
+section{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px}
+button{font:inherit;color:inherit;min-height:46px;border-radius:8px;border:1px solid #b9c0ca;background:#f1f3f6;padding:0 6px;cursor:pointer;touch-action:manipulation}
+button:active{background:#dde2e8}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible{outline:3px solid #2e64c8;outline-offset:1px}
+.row4{display:grid;grid-template-columns:1.35fr 1fr 1fr 1fr;gap:6px}
+#bBle{font-weight:800}
+#status{font-size:13px;color:var(--dim);margin:6px 2px 0;min-height:1.5em;overflow-wrap:anywhere}
+canvas{display:block;width:100%}
+.notes{font-size:12px;color:#444;margin-top:4px;line-height:1.5}
+.notes p{margin:2px 0}
+.lg{display:flex;flex-wrap:wrap;gap:0 12px}
+.lg i{display:inline-block;width:18px;border-top:2px dashed;vertical-align:middle;margin-right:4px}
+.dia{display:inline-block;width:9px;height:9px;transform:rotate(45deg);border:1px solid #000;margin:0 4px 0 2px;vertical-align:1px}
+#crsFrom{color:#2e64c8}
+#info{display:grid;grid-template-columns:auto 1fr;gap:1px 10px;margin:0;font-size:15px}
+#info dt{color:var(--dim);white-space:nowrap}
+#info dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#info .wait{grid-column:1/-1;color:var(--dim);white-space:pre-line;font-weight:400}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.btns .three{grid-column:1/-1;display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.btns .big{min-height:62px;font-size:18px;font-weight:800}
+#bA{background:#dff3e6;border-color:#7fc49a}
+#bCmds{background:#fbe0e0;border-color:#e39a9a}
+.gr{height:150px}
+.gr + .gr{margin-top:6px}
+h2{font-size:15px;margin:2px 0 6px}
+.setTop{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 8px}
+.setTop h2{flex:1 1 14em;margin:2px 0}
+.setTop button{min-height:38px;font-size:13px;white-space:nowrap;flex:0 0 auto}
+.grp{font-size:14px;font-weight:700;margin:10px 0 0}
+.srow{display:grid;grid-template-columns:9.4em 1fr 3.3em;gap:6px;align-items:center;min-height:42px}
+.srow span{font-size:13px;line-height:1.25}
+.srow output{text-align:right;font-variant-numeric:tabular-nums;font-weight:700}
+input[type=range]{width:100%;height:32px;margin:0}
+.c0 input{accent-color:#f39c12}
+.c1 input{accent-color:#b07cc6}
+#bAl{min-height:38px;font-size:13px;width:100%}
+#bAl.on{background:#fde3b0;border-color:#e0b25c}
+#cfgSt,#logSt{font-size:13px;color:var(--dim);margin:8px 2px 0}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px}
+.row2 button{font-size:14px}
+#howto h2{color:#b45309}
+#howto ol{margin:6px 0 0;padding-left:1.4em;font-size:14px}
+#howto li{margin:4px 0}
+#url{display:flex;gap:8px;align-items:center;margin-top:8px}
+#url code{flex:1;font:13px ui-monospace,Menlo,monospace;background:#f1f3f6;border-radius:6px;padding:8px;overflow-wrap:anywhere;user-select:all;-webkit-user-select:all}
+#url button{min-height:40px;font-size:14px}
+</style>
+</head>
+<body>
+<header><h1>ミニ四駆 自己位置推定モニタ</h1></header>
+<main>
+  <section id="howto" hidden>
+    <h2>このままでは車につなげません</h2>
+    <div>iPhone の Safari・Chrome は、ページから Bluetooth が使えません。M5Stamp につなぐときは、次のどちらかでこのページをひらいてください。デモと再生は、このままでも使えます。</div>
+    <ol>
+      <li>App Store の「Bluefy – Web BLE Browser」を入れて、Bluefy でこのページのアドレスをひらく</li>
+      <li>iOS 26 以降なら、Safari の拡張機能「WebBLE」を入れて、Safari でひらく</li>
+    </ol>
+    <div id="url"><code id="urlTxt"></code><button id="bCopy" type="button">コピー</button></div>
+  </section>
+
+  <section>
+    <div class="row4">
+      <button id="bBle" type="button">M5 につなぐ</button>
+      <button id="bDemo" type="button">デモ</button>
+      <button id="bReplay" type="button">再生</button>
+      <button id="bClose" type="button" disabled>切る</button>
+    </div>
+    <input id="fReplay" type="file" accept=".csv,text/csv" hidden>
+    <p id="status" role="status"></p>
+  </section>
+
+  <section>
+    <canvas id="map" aria-label="コース図と推定位置"></canvas>
+    <div class="notes">
+      <div class="lg">
+        <span><i style="border-color:#2e86de"></i>内側レーンから始まる周</span>
+        <span><i style="border-color:#10ac84"></i>中央レーンから始まる周</span>
+        <span><i style="border-color:#ee5253"></i>外側レーンから始まる周</span>
+      </div>
+      <p><span class="dia" style="background:#f39c12"></span>減速を始める所（ここでブレーキ）　<span class="dia" style="background:#fff;border-color:#a05a00"></span>減速を終えて全開に戻す所</p>
+      <p id="mkSlope" style="color:#a05a00"></p>
+      <p id="mkLc" style="color:#6c3483"></p>
+      <p id="crsFrom" hidden>コース: M5Stamp のプログラムの寸法</p>
+    </div>
+  </section>
+
+  <section>
+    <dl id="info"></dl>
+  </section>
+
+  <section class="btns">
+    <button id="bA" class="big" type="button" data-c="a">開始/停止 (a)</button>
+    <button id="bCmds" class="big" type="button" data-c="cmds">停止 (cmds)</button>
+    <button type="button" data-c="t">手押しテスト (t)</button>
+    <button type="button" data-c="r">リセット (r)</button>
+    <div class="three">
+      <button type="button" data-c="lane0">内側スタート</button>
+      <button type="button" data-c="lane1">中央スタート</button>
+      <button type="button" data-c="lane2">外側スタート</button>
+    </div>
+  </section>
+
+  <section>
+    <canvas id="gV" class="gr" aria-label="速度と PWM のグラフ"></canvas>
+    <canvas id="gW" class="gr" aria-label="旋回角速度とピッチ角のグラフ"></canvas>
+  </section>
+
+  <section id="settings">
+    <div class="setTop">
+      <h2>走行の設定（スライダーを動かすと M5Stamp に送って保存）</h2>
+      <button id="bSetdef" type="button">設定を初期値に戻す</button>
+    </div>
+    <p class="grp" style="color:#a05a00">■ スロープ</p>
+    <div id="col0" class="c0"></div>
+    <p class="grp" style="color:#6c3483">■ 立体交差（外側スタートの周）・全開</p>
+    <div id="col1" class="c1"></div>
+    <p id="cfgSt"></p>
+  </section>
+
+  <section>
+    <h2>走行ログ（M5 につないでいる間、自動で記録）</h2>
+    <div class="row2">
+      <button id="bSaveCsv" type="button" disabled>走行ログ（CSV）を保存</button>
+      <button id="bSaveTxt" type="button" disabled>設定の記録を保存</button>
+    </div>
+    <p id="logSt"></p>
+  </section>
+</main>
+<script>
+'use strict';
+{
+const $ = id => document.getElementById(id);
+const PI = Math.PI;
+const rad = d => d * PI / 180, deg = r => r * 180 / PI;
+const clamp = (x, lo, hi) => Math.min(Math.max(x, lo), hi);
+const pmod = (a, n) => ((a % n) + n) % n;   // Python の % と同じ（負の数でも 0〜n）
+const smooth = u => { u = clamp(u, 0, 1); return u * u * (3 - 2 * u); };
+const fmtG = v => String(Number((+v).toPrecision(6)));   // Python の {:g}
+
+// ============================================================================
+// コース地図・自己位置推定・デモ用シミュレータ（monitor.py と同じ手順。monitor.py は M5Stamp と同じ手順）
+// ============================================================================
+const INNER = 0, CENTER = 1, OUTER = 2;
+const LANE_NAME = ['内側', '中央', '外側'];
+
+// コースの寸法（M5Stamp から「CRS:1,RW:…」の行が来たら置き換える。今のコースの部品の並びの行のときはこのまま）
+const K = {R_WALL: [0.483, 0.598, 0.713], ROLLER: 0.0525, PIECE: 0.539, C2_TO_START: 0.571, BRIDGE_FROM: 0.375, BRIDGE_TO: 1.250};
+K.STRAIGHT = 4 * K.PIECE;
+K.START_TO_SLOPE = 2 * K.PIECE - K.C2_TO_START;
+K.SLOPE_LEN = 2 * K.PIECE;
+K.SLOPE_CREST = K.PIECE;
+K.SLOPE_UP_LEN = K.PIECE;
+K.WAVE_LEN = K.PIECE;
+K.LC_LEN = 3 * K.PIECE;
+K.RAMP_START = K.START_TO_SLOPE + K.SLOPE_CREST - K.SLOPE_UP_LEN;
+K.CREST = K.START_TO_SLOPE + K.SLOPE_CREST;
+let LC_SHIFT_FROM = K.PIECE, LC_SHIFT_TO = 2 * K.PIECE;
+const YAW_SIGN = -1;
+
+// 推定のパラメータ
+const DT = 0.01, TAU = 0.25, TAU_DOWN = 0.5, G_INIT = 4.0, G_MAX = 25.0, G_K_MIN = 0.5, G_K_MAX = 2.0;
+const ENTER_DEG = 6.0, ENTER_RATE = 2.0, ENTER_GATE = 0.15, ENTER_DEG_FORCE = 35.0, EXIT_DEG = 4.0;
+const RAMP_PITCH_DEG = 6.0, RAMP_DETECT_AT = 0.10, RAMP_WINDOW = [1.0, 0.5];
+// 速度ゾーン
+const SPEED_MAX = 255, LAUNCH_PWM = SPEED_MAX, LAUNCH_TIME = 0.15;
+const SLOPE_PWM = 20, START_SLOPE_PWM = 60, SLOPE_SLOW_UNTIL = 1.08, SLOPE_SLOW_UNTIL_MAX = 2.5, SLOPE_BRAKE_MS = 100;
+const BRAKE = -1, TAU_BRAKE = 0.2, BRAKE_DECEL_MAX = 8.0, BRAKE_MS_MAX = 500;
+const APPROACH_SPEED = 2.0, SLOPE_SLOW_FROM = 5.0, SLOW_FROM_LEARN = true, SLOW_FROM_MIN = 0.5, SLOW_FROM_MAX = 6.0, SLOW_FROM_GAIN = 0.5;
+const LC_PRE_PWM = 140, LC_PRE_FROM = 1.6, LC_PWM = 20, LC_SLOW_UNTIL = K.BRIDGE_TO, LC_BRAKE_MS = 100;
+const ZONE_NAME = ['全開', 'スロープ手前', 'スロープ', '立体交差', '立体交差手前', 'ブレーキ'];
+const SEG_A = 0, SEG_C1 = 1, SEG_TOP = 2, SEG_C2 = 3, SEG_B = 4;
+const SEG_NAME = ['START→1コーナー', '1コーナー', 'バックストレート', '2コーナー', '2コーナー→START'];
+
+const rPath = lane => K.R_WALL[lane] - K.ROLLER;
+
+class Layout {   // 開始レーン L0 の周の区間位置（START からの距離 [m]）
+  constructor(L0){
+    this.L0 = L0; this.L1 = (L0 + 1) % 3;
+    this.r0 = rPath(this.L0); this.r1 = rPath(this.L1);
+    this.slope = [K.START_TO_SLOPE, K.START_TO_SLOPE + K.SLOPE_LEN];
+    const c1s = K.STRAIGHT - K.C2_TO_START;
+    this.c1 = [c1s, c1s + PI * this.r0];
+    const e = this.c1[1];
+    this.wave = [e, e + K.WAVE_LEN];
+    this.lc = [e + K.WAVE_LEN, e + K.WAVE_LEN + K.LC_LEN];
+    this.bridge = L0 === OUTER ? [this.lc[0] + K.BRIDGE_FROM, this.lc[0] + K.BRIDGE_TO] : null;
+    this.c2 = [e + K.STRAIGHT, e + K.STRAIGHT + PI * this.r1];
+    this.T = this.c2[1] + K.C2_TO_START;
+  }
+  laneAt(s){ return s < this.lc[1] ? this.L0 : this.L1; }
+  physLane(s){   // s の所で実際に走っているレーン（バックストレートのレーンチェンジの途中は近いほう）
+    if (this.c1[1] <= s && s < this.c2[0]) {
+      const r = this.topRadius(s - this.c1[1]);
+      let best = 0;
+      for (let l = 1; l < 3; l++) if (Math.abs(rPath(l) - r) < Math.abs(rPath(best) - r)) best = l;
+      return best;
+    }
+    return this.laneAt(s);
+  }
+  backPieces(){   // 上り坂から逆向きにたどった区間: [この周のレーンでの長さ, 中央レーンでの長さ]
+    const rc = PI * rPath(CENTER), a = this.T - this.c2[1] + K.RAMP_START;
+    return [[a, a], [this.c2[1] - this.c2[0], rc], [this.c2[0] - this.c1[1], this.c2[0] - this.c1[1]], [this.c1[1] - this.c1[0], rc]];
+  }
+  centerDist(d){   // 上り坂の d [m] 手前（この周のレーン）は、中央レーンで測ると何 m 手前か
+    let dc = 0;
+    for (const [ln, cn] of this.backPieces()) { if (d <= ln) return dc + d * cn / ln; d -= ln; dc += cn; }
+    return dc + d;
+  }
+  laneAfterRamp(dc){   // 上り坂の始まりから先へ、中央レーンで dc [m] の場所は、この周のレーンで何 m 先か
+    const a = this.c1[0] - K.RAMP_START;
+    if (dc <= a) return dc;
+    const rc = PI * rPath(CENTER), l1 = this.c1[1] - this.c1[0];
+    if (dc <= a + rc) return a + (dc - a) * l1 / rc;
+    return a + l1 + (dc - a - rc);
+  }
+  laneDist(dc){   // centerDist の逆
+    let d = 0;
+    for (const [ln, cn] of this.backPieces()) { if (dc <= cn) return d + dc * ln / cn; dc -= cn; d += ln; }
+    return d + dc;
+  }
+  section(s){
+    if (this.slope[0] <= s && s < this.slope[1]) return 'スロープ';
+    if (this.c1[0] <= s && s < this.c1[1]) return '1コーナー';
+    if (this.wave[0] <= s && s < this.wave[1]) return 'ウェーブ';
+    if (this.bridge && this.bridge[0] <= s && s < this.bridge[1]) return '立体交差';
+    if (this.lc[0] <= s && s < this.lc[1]) return 'レーンチェンジ';
+    if (this.c2[0] <= s && s < this.c2[1]) return '2コーナー';
+    return '直線';
+  }
+  topRadius(u){   // バックストレート上（1 コーナー出口から u [m]）でのマシン中心の半径
+    const v = u - K.WAVE_LEN;
+    const frac = this.bridge ? smooth((v - K.BRIDGE_FROM) / (K.BRIDGE_TO - K.BRIDGE_FROM))
+                             : smooth((v - LC_SHIFT_FROM) / (LC_SHIFT_TO - LC_SHIFT_FROM));
+    return this.r0 + (this.r1 - this.r0) * frac;
+  }
+  xy(s){   // コース図上の座標 [m]（左コーナーの中心が原点、START 側の直線が下、y は上向き）
+    s = clamp(s, 0, this.T);
+    if (s < this.c1[0]) return [K.C2_TO_START + s, -this.r0];
+    if (s < this.c1[1]) { const a = -PI / 2 + (s - this.c1[0]) / this.r0; return [K.STRAIGHT + this.r0 * Math.cos(a), this.r0 * Math.sin(a)]; }
+    if (s < this.c2[0]) { const u = s - this.c1[1]; return [K.STRAIGHT - u, this.topRadius(u)]; }
+    if (s < this.c2[1]) { const a = PI / 2 + (s - this.c2[0]) / this.r1; return [this.r1 * Math.cos(a), this.r1 * Math.sin(a)]; }
+    return [s - this.c2[1], -this.r1];
+  }
+}
+const LAYOUT = [];
+function buildLayout(){ LAYOUT.length = 0; for (let l = 0; l < 3; l++) LAYOUT.push(new Layout(l)); }
+buildLayout();
+const carXY = (L0, s) => LAYOUT[pmod(Math.trunc(L0), 3)].xy(s);
+
+// CRS 行のキー → 寸法の名前（M5Stamp の namespace course の名前と同じ）
+const CRS_KEYS = {RO: 'ROLLER', PC: 'PIECE', ST: 'STRAIGHT', C2: 'C2_TO_START', SS: 'START_TO_SLOPE', SL: 'SLOPE_LEN', SC: 'SLOPE_CREST',
+  SU: 'SLOPE_UP_LEN', WV: 'WAVE_LEN', LC: 'LC_LEN', BF: 'BRIDGE_FROM', BT: 'BRIDGE_TO', RS: 'RAMP_START', CR: 'CREST'};
+function parseCourseLine(line){   // 'CRS:1,RW:0.483_0.598_0.713,RO:0.0525,...' → {CRS:1, R_WALL:[...], ROLLER:..., ...}
+  const d = {CRS: 1};
+  for (const part of line.trim().split(',').slice(1)) {
+    const i = part.indexOf(':');
+    if (i < 0) continue;
+    const k = part.slice(0, i).trim(), v = part.slice(i + 1).trim();
+    if (k === 'RW') { const rw = v.split('_').map(Number); if (rw.length === 3 && rw.every(isFinite)) d.R_WALL = rw; }
+    else if (k in CRS_KEYS && v !== '' && isFinite(+v)) d[CRS_KEYS[k]] = +v;
+  }
+  return d;
+}
+function courseValues(){ const o = {R_WALL: K.R_WALL.slice()}; for (const n of Object.values(CRS_KEYS)) o[n] = K[n]; return o; }
+function applyCourse(d){   // M5Stamp から届いたコースの寸法で地図を作り直す。変わったら true
+  const nw = courseValues(), old = courseValues();
+  for (const n in nw) if (n in d) nw[n] = n === 'R_WALL' ? d[n].slice() : +d[n];
+  if (nw.R_WALL.every((a, i) => Math.abs(a - old.R_WALL[i]) < 1e-6) && Object.keys(nw).every(k => k === 'R_WALL' || Math.abs(nw[k] - old[k]) < 1e-6)) return false;
+  for (const n in nw) K[n] = nw[n];
+  LC_SHIFT_FROM = K.PIECE; LC_SHIFT_TO = 2 * K.PIECE;
+  buildLayout();
+  for (const k in PROFILES) delete PROFILES[k];
+  return true;
+}
+
+// 画面から変えられる設定: キー → [初期値, 最小, 最大, 整数か]。キーは M5Stamp の「set キー 値」と共通
+const SETTINGS = {
+  BF: [SLOPE_SLOW_FROM, 0.0, SLOW_FROM_MAX, false], SP: [SLOPE_PWM, 0, 255, true], SS: [START_SLOPE_PWM, 0, 255, true],
+  BE: [SLOPE_SLOW_UNTIL, 0.1, SLOPE_SLOW_UNTIL_MAX, false], BK: [SLOPE_BRAKE_MS, 0, BRAKE_MS_MAX, true],
+  AL: [SLOW_FROM_LEARN ? 1 : 0, 0, 1, true], AS: [APPROACH_SPEED, 0.3, 10.0, false],
+  LF: [LC_PRE_FROM, 0.0, 4.0, false], LP: [LC_PRE_PWM, 0, 255, true], LZ: [LC_PWM, 0, 255, true],
+  LE: [LC_SLOW_UNTIL, 0.0, K.LC_LEN, false], LK: [LC_BRAKE_MS, 0, BRAKE_MS_MAX, true], MX: [SPEED_MAX, 0, 255, true],
+};
+
+class Controller {   // 推定位置 → [PWM, ゾーン番号]（M5Stamp の Controller と同じ）
+  constructor(){
+    this.cfg = {};
+    for (const k in SETTINGS) this.cfg[k] = SETTINGS[k][0];
+    this.slowFrom = this.cfg.BF;
+    this.prevZone = 0;
+    this.brakeUntil = -1;
+  }
+  set(key, value){
+    const S = SETTINGS[key];
+    const x = parseFloat(value);
+    if (!S || !isFinite(x)) return false;
+    const v = clamp(x, S[1], S[2]);
+    this.cfg[key] = S[3] ? Math.trunc(v) : v;
+    if (key === 'BF') this.slowFrom = v;
+    return true;
+  }
+  command(loc){
+    const c = this.cfg;
+    if (loc.approachNew) {   // スロープに入る速さが測れた → 次の減速開始位置を調整
+      loc.approachNew = false;
+      if (c.AL) this.slowFrom = clamp(this.slowFrom + SLOW_FROM_GAIN * (loc.approachV - c.AS), SLOW_FROM_MIN, SLOW_FROM_MAX);
+    }
+    const [pwm, zone] = this.zoneCommand(loc);
+    const atStart = loc.c === 0 && loc.seg === SEG_A;
+    if (zone === 0 || atStart) this.brakeUntil = -1;
+    else if (this.prevZone === 0) {   // 減速の始まり: スロープは BK、立体交差は LK だけブレーキ
+      const ms = zone === 1 || zone === 2 ? c.BK : c.LK;
+      if (ms > 0) this.brakeUntil = loc.t + ms / 1000;
+    }
+    this.prevZone = zone;
+    if (loc.t < this.brakeUntil) return [BRAKE, 5];
+    return [pwm, zone];
+  }
+  zoneCommand(loc){
+    const c = this.cfg, lay = loc.lay, s = loc.s;
+    const atStart = loc.c === 0 && loc.seg === SEG_A;
+    if (atStart) {
+      if (loc.t < LAUNCH_TIME) return [LAUNCH_PWM, 0];
+      if (s < K.RAMP_START) return [c.SS, 1];
+    }
+    const d = s < K.RAMP_START ? K.RAMP_START - s : (lay.T - s) + K.RAMP_START;
+    const waitingRamp = loc.seg === SEG_A && !loc.rampSeen && s >= K.RAMP_START;
+    if ((K.RAMP_START <= s && s < K.RAMP_START + lay.laneAfterRamp(c.BE)) || waitingRamp) return [atStart ? c.SS : c.SP, 2];
+    if (lay.centerDist(d) <= this.slowFrom) return [c.SP, 1];
+    if (lay.bridge) {
+      if (lay.lc[0] <= s && s < lay.lc[0] + c.LE) return [c.LZ, 3];
+      if (lay.lc[0] - c.LF <= s && s < lay.lc[0]) return [c.LP, 4];
+    }
+    return [c.MX, 0];
+  }
+}
+
+class Localizer {   // 自己位置推定（M5Stamp の Localizer と同じ手順）
+  constructor(startLane = OUTER, gInit = G_INIT){ this.startLane = startLane; this.gInit = gInit; this.reset(); }
+  reset(){
+    this.c = 0; this.s = 0; this.seg = SEG_A;
+    this.v = 0; this.g = this.gInit;
+    this.psi = 0; this.psiOff = 0; this.omega = 0;
+    this.prevHdg = null;
+    this.free = 0; this.strStart = 0; this.enterCnt = 0;
+    this.pitchCnt = 0; this.rampSeen = false;
+    this.nStr = 0; this.nLow = 0;
+    this.t = 0; this.tC2Exit = null;
+    this.approachV = 0; this.approachNew = false;
+  }
+  learn(sTrue){
+    if (this.nLow <= 0.2 * this.nStr) {
+      const k = (sTrue - this.strStart) / Math.max(this.free, 0.05);
+      this.g *= 1 + 0.5 * (clamp(k, G_K_MIN, G_K_MAX) - 1);
+      this.g = clamp(this.g, 1.0, G_MAX);
+    }
+    this.free = sTrue - this.strStart;
+  }
+  get lay(){ return LAYOUT[pmod(this.startLane + this.c, 3)]; }
+  get lane(){ return this.lay.laneAt(this.s); }
+  phi(){ return this.psi - this.psiOff - 2 * PI * this.c; }
+  update(hdgDeg, pitchDeg, pwm, dt = DT){
+    this.t += dt;
+    if (this.prevHdg === null) this.prevHdg = hdgDeg;
+    const d = pmod(hdgDeg - this.prevHdg + 180, 360) - 180;
+    this.prevHdg = hdgDeg;
+    const dpsi = YAW_SIGN * rad(d);
+    this.psi += dpsi;
+    this.omega += 0.5 * (dpsi / dt - this.omega);
+    if (pwm === BRAKE) this.v -= Math.min(this.v / TAU_BRAKE, BRAKE_DECEL_MAX) * dt;
+    else { const vTo = this.g * pwm / 255; this.v += ((vTo - this.v) / (vTo >= this.v ? TAU : TAU_DOWN)) * dt; }
+    this.v = Math.max(this.v, 0);
+
+    const lay = this.lay, phi = this.phi();
+    if (this.seg === SEG_A || this.seg === SEG_TOP || this.seg === SEG_B) {
+      const target = this.seg === SEG_A ? 0 : (this.seg === SEG_TOP ? PI : 2 * PI);
+      this.free += this.v * dt;
+      this.nStr += 1;
+      this.nLow += pwm < 0.9 * SPEED_MAX ? 1 : 0;
+      if (Math.abs(this.omega) < 0.5 && Math.abs(phi - target) < 0.1) this.psiOff += 0.01 * (phi - target);
+      let sPred = this.strStart + this.free;
+      const turning = phi - target > rad(ENTER_DEG) && this.omega > ENTER_RATE;
+      this.enterCnt = turning ? this.enterCnt + 1 : 0;
+      if (this.seg === SEG_B) {
+        this.s = sPred;
+        if (this.s >= lay.T || this.enterCnt >= 3) {
+          this.s -= lay.T; this.strStart -= lay.T; this.c += 1; this.seg = SEG_A;
+          this.pitchCnt = 0; this.rampSeen = false;
+        }
+        return;
+      }
+      if (this.seg === SEG_A && !this.rampSeen) {
+        const near = K.RAMP_START - RAMP_WINDOW[0] < sPred && sPred < K.RAMP_START + RAMP_WINDOW[1];
+        this.pitchCnt = near && Math.abs(pitchDeg) > RAMP_PITCH_DEG ? this.pitchCnt + 1 : 0;
+        if (this.pitchCnt >= 3) {
+          this.learn(K.RAMP_START + RAMP_DETECT_AT);
+          this.rampSeen = true;
+          sPred = this.strStart + this.free;
+          if (this.tC2Exit !== null) {
+            this.approachV = (K.C2_TO_START + K.RAMP_START + RAMP_DETECT_AT) / Math.max(this.t - this.tC2Exit, 0.05);
+            this.approachNew = true;
+            this.v = this.approachV;
+          }
+        }
+      }
+      const cStart = this.seg === SEG_A ? lay.c1[0] : lay.c2[0];
+      if ((this.enterCnt >= 3 && (this.seg === SEG_A || sPred > cStart - ENTER_GATE)) || phi - target > rad(ENTER_DEG_FORCE)) {
+        const r = this.seg === SEG_A ? lay.r0 : lay.r1;
+        this.learn(cStart + r * (phi - target));
+        this.seg = this.seg === SEG_A ? SEG_C1 : SEG_C2;
+      } else {
+        this.s = Math.min(sPred, cStart - 0.005);
+        return;
+      }
+    }
+    let r, a0, cs, ce, nxt;
+    if (this.seg === SEG_C1) { r = lay.r0; a0 = 0; [cs, ce] = lay.c1; nxt = SEG_TOP; }
+    else { r = lay.r1; a0 = PI; [cs, ce] = lay.c2; nxt = SEG_B; }
+    const ang = clamp(phi - a0, 0, PI);
+    this.s = cs + r * ang;
+    if (this.omega > 0.5) this.v += 0.3 * (this.omega * r - this.v);
+    if (ang > PI - rad(EXIT_DEG)) {
+      this.s = ce; this.seg = nxt; this.strStart = ce; this.free = 0; this.enterCnt = 0;
+      this.nStr = 0; this.nLow = 0;
+      if (nxt === SEG_B) this.tC2Exit = this.t;
+    }
+  }
+  telemetry(){
+    const lay = this.lay;
+    return {S: this.s, C: this.c, LN: this.lane, L0: lay.L0, SEG: this.seg, V: this.v, G: this.g, PSI: deg(this.psi - this.psiOff), AV: this.approachV};
+  }
+}
+
+// ---------- デモ用のシミュレータ（真値）。BNO055 の方位・角速度・ピッチを出す ----------
+const JUMP_LIMIT = 0.55, DS = 0.005, GYRO_MAX = rad(2000), A_MAX = 12.0;
+class Profile {   // 開始レーン L0 の周の、真の向き・高さを細かい刻みで持つ
+  constructor(L0){
+    const lay = LAYOUT[L0], n = Math.floor(lay.T / DS) + 2;
+    this.lay = lay;
+    const S = new Float64Array(n), X = new Float64Array(n), Y = new Float64Array(n);
+    for (let i = 0; i < n; i++) { S[i] = i * DS; [X[i], Y[i]] = lay.xy(S[i]); }
+    const psi = new Float64Array(n);
+    for (let i = 1; i < n; i++) {
+      const dx = X[i] - X[i - 1], dy = Y[i] - Y[i - 1];
+      const h = (dx || dy) ? Math.atan2(dy, dx) : 0;
+      psi[i] = psi[i - 1] + (pmod(h - psi[i - 1] + PI, 2 * PI) - PI);
+    }
+    psi[0] = psi[1];
+    const z = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      const s = S[i];
+      let v = 0;
+      if (K.RAMP_START <= s && s < K.CREST + K.SLOPE_UP_LEN) v = 0.05 * (1 - Math.cos(PI * (s - K.RAMP_START) / K.SLOPE_UP_LEN));
+      if (lay.bridge && lay.bridge[0] <= s && s < lay.bridge[1]) v = 0.025 * (1 - Math.cos(2 * PI * (s - lay.bridge[0]) / (lay.bridge[1] - lay.bridge[0])));
+      z[i] = v;
+    }
+    const th = new Float64Array(n), dth = new Float64Array(n);
+    for (let i = 0; i < n; i++) th[i] = Math.atan((z[Math.min(i + 1, n - 1)] - z[Math.max(i - 1, 0)]) / (2 * DS));
+    for (let i = 0; i < n; i++) dth[i] = (th[Math.min(i + 1, n - 1)] - th[Math.max(i - 1, 0)]) / (2 * DS);
+    this.psi = psi; this.z = z; this.th = th; this.dth = dth;
+  }
+  at(arr, s){
+    const i = Math.min(Math.floor(s / DS), arr.length - 2), f = s / DS - i;
+    return arr[i] * (1 - f) + arr[i + 1] * f;
+  }
+}
+const PROFILES = {};
+function profile(L0){ if (!PROFILES[L0]) PROFILES[L0] = new Profile(L0); return PROFILES[L0]; }
+
+function makeRng(seed){   // 決まった種から出す乱数（一様・正規分布）
+  let a = (seed >>> 0) || 1, spare = null;
+  const next = () => {
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  return {
+    uniform: (lo, hi) => lo + (hi - lo) * next(),
+    gauss: (mu, sd) => {
+      if (spare !== null) { const s = spare; spare = null; return mu + sd * s; }
+      let u = 0; while (u === 0) u = next();
+      const v = next(), r = Math.sqrt(-2 * Math.log(u));
+      spare = r * Math.sin(2 * PI * v);
+      return mu + sd * r * Math.cos(2 * PI * v);
+    },
+  };
+}
+
+class CarSim {   // 真の走行（速度・ジャンプ）と BNO055 風のセンサ値を作る
+  constructor(startLane = OUTER, gTrue = 3.6, seed = 0, hdgDrift = 0.5, tauDown = 0.2, tauBrake = 0.15){
+    this.r = makeRng(seed);
+    this.startLane = startLane; this.gTrue = gTrue; this.tauDown = tauDown; this.tauBrake = tauBrake;
+    this.psiSensor = null; this.gyroSat = 0;
+    this.c = 0; this.s = 0; this.v = 0; this.t = 0;
+    this.air = null;
+    this.jumps = []; this.courseOut = false;
+    this.hdg0 = this.r.uniform(0, 360);
+    this.drift = rad(hdgDrift);
+    this.psiPrev = 0;
+  }
+  get L0(){ return pmod(this.startLane + this.c, 3); }
+  step(pwm, dt = DT){
+    const p = profile(this.L0), lay = p.lay;
+    let ds, pitch;
+    if (this.air === null) {
+      const th = p.at(p.th, this.s), dth = p.at(p.dth, this.s);
+      const inCorner = (lay.c1[0] <= this.s && this.s < lay.c1[1]) || (lay.c2[0] <= this.s && this.s < lay.c2[1]);
+      const r = this.s < lay.c1[1] ? lay.r0 : lay.r1;
+      let a;
+      if (pwm === BRAKE) a = -this.v / this.tauBrake;
+      else { const target = this.gTrue * pwm / 255; a = (target - this.v) / (target >= this.v ? 0.2 : this.tauDown); }
+      a = clamp(a, -A_MAX, A_MAX) - 9.81 * Math.sin(th);
+      a -= inCorner ? 0.10 * this.v * this.v / r : 0;
+      this.v = Math.max(this.v + a * dt, 0);
+      ds = this.v * Math.cos(th) * dt;
+      if (-dth * this.v * this.v > 9.81) { const s1 = this.s + ds; this.air = [p.at(p.z, s1), this.v * Math.cos(th), this.v * Math.sin(th), s1]; }
+      pitch = deg(th);
+    } else {
+      let [z, vx, vz, s0] = this.air;
+      z += vz * dt - 0.5 * 9.81 * dt * dt;
+      vz -= 9.81 * dt;
+      ds = vx * dt;
+      if (z <= p.at(p.z, Math.min(this.s + ds, lay.T)) && this.s + ds - s0 > 0.02) {
+        const L = this.s + ds - s0, where = lay.section(s0);
+        this.jumps.push([this.t, this.c, where, L]);
+        if (where === 'スロープ' && L > JUMP_LIMIT) this.courseOut = true;
+        this.air = null; this.v = vx * 0.9;
+      } else this.air = [z, vx, vz, s0];
+      pitch = deg(Math.atan2(vz, vx));
+    }
+    this.s += ds; this.t += dt;
+    if (this.s >= lay.T) { this.s -= lay.T; this.c += 1; }
+    const pp = profile(this.L0);
+    const psi = 2 * PI * this.c + pp.at(pp.psi, this.s) + this.drift * this.t;
+    const gz = (psi - this.psiPrev) / dt;
+    this.psiPrev = psi;
+    const gzMeas = clamp(gz, -GYRO_MAX, GYRO_MAX);   // センサは測れる範囲までしか回転を数えられない
+    this.gyroSat += Math.abs(gz) > GYRO_MAX ? 1 : 0;
+    this.psiSensor = this.psiSensor === null ? psi : this.psiSensor + gzMeas * dt;
+    const hdg = pmod(this.hdg0 + YAW_SIGN * deg(this.psiSensor) + this.r.gauss(0, 0.3), 360);
+    return {HDG: hdg, GZ: gzMeas + this.r.gauss(0, 0.2), P: pitch + this.r.gauss(0, 0.5)};
+  }
+}
+function alongError(tr, est){   // 推定 − 真値 の走行方向の誤差 [m]（周をまたぐ場合も考慮）
+  let e = est.S - tr.S;
+  if (est.C > tr.C) e += LAYOUT[pmod(est.L0 - 1, 3)].T;
+  else if (est.C < tr.C) e -= LAYOUT[pmod(est.L0, 3)].T;
+  return e;
+}
+
+// ============================================================================
+// 受け取る行・データの入手先（M5Stamp・デモ・再生）
+// ============================================================================
+const TARGET_NAME = 'M5Stamp-S3-BLE';
+const NUS = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+const NUS_RX = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';   // iPhone → M5Stamp
+const NUS_TX = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';   // M5Stamp → iPhone
+const FIELDS = ['T', 'C', 'S', 'LN', 'L0', 'SEG', 'V', 'G', 'PSI', 'W', 'GZ', 'P', 'PWM', 'Z', 'RUN', 'BF', 'AV'];
+const GYRO_WARN = 30.0;
+const LANE_COLOR = ['#2e86de', '#10ac84', '#ee5253'];
+const ZONE_COLOR = ['#222222', '#f39c12', '#e67e22', '#8e44ad', '#b07cc6', '#c0392b'];
+const SEND_DELAY = 0.4;
+const HIST_SEC = 10.0;
+const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+function parseLine(line){   // 'T:123,C:0,S:1.234,...' → {…}。推定データ・設定（CFG）・コース（CRS）でなければ null
+  if (line.startsWith('CRS:')) return parseCourseLine(line);
+  const d = {};
+  for (const part of line.trim().split(',')) {
+    const i = part.indexOf(':');
+    if (i < 0) continue;
+    const v = part.slice(i + 1).trim();
+    if (v !== '' && isFinite(+v)) d[part.slice(0, i).trim()] = +v;
+  }
+  return (('S' in d && 'C' in d) || 'CFG' in d) ? d : null;
+}
+
+const Q = [];          // 届いたデータ（画面の更新ごとに読む）
+let src = null;        // 今の入手先 {kind, status, send(text) → 送れたか, stop(), ended}
+const enc = new TextEncoder();
+const isActive = s => !!s && !s.ended;
+
+function setSource(s){
+  if (src && src !== s && !src.ended) { try { src.stop && src.stop(); } catch (e) {} src.ended = true; }
+  src = s;
+  Q.length = 0;
+  M.hist = []; M.trail = []; M.last = null; M.cfgM5 = null; M.dirty = {}; M.courseFromM5 = false;
+  $('crsFrom').hidden = true;
+  mapDirty = true; graphDirty = true;
+  refreshButtons();
+}
+function endSource(s, status){
+  if (!s || s.ended) return;
+  s.ended = true;
+  try { s.stop && s.stop(); } catch (e) {}
+  if (status) s.status = status;
+  keepAwake(false);
+  refreshButtons();
+}
+function refreshButtons(){
+  const act = isActive(src);
+  $('bBle').disabled = $('bDemo').disabled = $('bReplay').disabled = act;
+  $('bClose').disabled = !act;
+}
+
+// ---------- M5Stamp と BLE でつなぐ ----------
+async function connectBle(){
+  if (!navigator.bluetooth) { $('howto').hidden = false; $('howto').scrollIntoView({behavior: 'smooth'}); flash('このブラウザでは Bluetooth が使えません（上の説明を見てください）'); return; }
+  let dev;
+  M.preStatus = '探しています…';
+  try { dev = await navigator.bluetooth.requestDevice({filters: [{name: TARGET_NAME}], optionalServices: [NUS]}); }
+  catch (e) { M.preStatus = ''; flash(`'${TARGET_NAME}' が選ばれませんでした（電源が入っているか、PC の monitor.py がつないでいないかを確かめてください）`); return; }
+  M.preStatus = '';
+  const s = {kind: 'ble', status: '接続中…', connected: false, gotCrs: false, gotCfg: false};
+  let rxc = null, put = null, wq = Promise.resolve();
+  s.send = text => {
+    if (!s.connected || !put) return false;
+    const b = enc.encode(text + '\n');
+    wq = wq.then(async () => { for (let i = 0; i < b.length; i += 20) await put(b.slice(i, i + 20)); }).catch(() => {});
+    return true;
+  };
+  s.stop = () => { clearInterval(s.timer); s.connected = false; try { dev.gatt.disconnect(); } catch (e) {} };
+  setSource(s);
+  startLog();
+  dev.addEventListener('gattserverdisconnected', () => { if (src === s) endSource(s, '切断されました'); });
+  try {
+    const server = await dev.gatt.connect();
+    if (s.ended) { try { dev.gatt.disconnect(); } catch (e) {} return; }
+    const svc = await server.getPrimaryService(NUS);
+    const tx = await svc.getCharacteristic(NUS_TX);
+    rxc = await svc.getCharacteristic(NUS_RX);
+    const dec = new TextDecoder();
+    let buf = '';
+    tx.addEventListener('characteristicvaluechanged', e => {
+      buf += dec.decode(e.target.value, {stream: true});
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const d = parseLine(buf.slice(0, i).replace(/\r$/, ''));
+        buf = buf.slice(i + 1);
+        if (!d) continue;
+        if ('CRS' in d) s.gotCrs = true;
+        if ('CFG' in d) s.gotCfg = true;
+        Q.push(d);
+      }
+      if (buf.length > 4096) buf = '';
+    });
+    await tx.startNotifications();
+    put = rxc.writeValueWithResponse ? b => rxc.writeValueWithResponse(b) : b => rxc.writeValue(b);
+    s.connected = true;
+    s.status = '接続しました';
+    // コースの寸法（CRS）と設定（CFG）が届くまで 2 秒ごとに聞く（5 回まで）
+    let asks = 0, cfgAsks = 0;
+    const ask = () => {
+      if (!s.connected) return;
+      if (!s.gotCrs && asks < 5) { asks++; s.send('getcrs'); }
+      if (!s.gotCfg && cfgAsks < 5) { cfgAsks++; s.send('getcfg'); }
+    };
+    ask();
+    s.timer = setInterval(ask, 2000);
+    keepAwake(true);
+  } catch (e) {
+    endSource(s, `エラー: ${e && e.message || e}`);
+  }
+}
+
+// ---------- デモ（monitor.py --demo と同じ。シミュレーションで M5Stamp の代わりをする。真の位置も TS として送る） ----------
+function startDemo(){
+  const s = {kind: 'demo', status: 'デモ（シミュレーション）', running: true, startLane: OUTER, cmds: []};
+  const newRun = () => {   // デモの車: コース上の最高速 10 m/s、出力を絞ったときの減速は中くらい
+    s.sim = new CarSim(s.startLane, 10.0, Math.floor(Date.now() / 1000) % 1000, 0.5, 0.6);
+    s.loc = new Localizer(s.startLane);
+    if (!s.ctl) s.ctl = new Controller();   // 減速開始位置の学習は走行をまたいで引き継ぐ（r で初期化）
+  };
+  newRun();
+  const sendCfg = () => Q.push({CFG: 1, ...s.ctl.cfg});
+  s.send = text => { s.cmds.push(text); return true; };
+  let n = 0, wall = performance.now(), holdUntil = 0;
+  const tick = () => {
+    while (s.cmds.length) {
+      const cmd = s.cmds.shift();
+      if (cmd === 'a') s.running = !s.running;
+      else if (cmd === 'r' || cmd === 'cmds') {
+        s.running = cmd !== 'cmds' && s.running;
+        if (cmd === 'r') s.ctl.slowFrom = s.ctl.cfg.BF;   // 学習した減速開始位置を設定値に戻す
+        newRun();
+      } else if (cmd.startsWith('lane')) { s.startLane = parseInt(cmd.slice(4), 10) || 0; newRun(); }
+      else if (cmd.startsWith('set ')) { const p = cmd.split(/\s+/); if (p.length === 3 && s.ctl.set(p[1], p[2])) sendCfg(); }
+      else if (cmd === 'getcfg') sendCfg();
+      else if (cmd === 'setdef') { s.ctl = new Controller(); sendCfg(); }
+    }
+    const now = performance.now();
+    if (!s.running || now < holdUntil) { wall = now; return; }
+    let steps = Math.floor((now - wall) / (DT * 1000));
+    if (steps > 50) { steps = 50; wall = now - steps * DT * 1000; }   // 画面が隠れていたときは、まとめて進めすぎない
+    wall += steps * DT * 1000;
+    for (let k = 0; k < steps; k++) {
+      if (s.sim.courseOut || s.sim.c >= 9) { newRun(); holdUntil = now + 1000; break; }   // コースアウトか 9 周で、1 秒おいてやり直す
+      const loc = s.loc;
+      const [pwm, zone] = s.ctl.command(loc);
+      const m = s.sim.step(pwm);
+      loc.update(m.HDG, m.P, pwm);
+      n++;
+      if (n % 4 === 0) {
+        Q.push({...loc.telemetry(), BF: s.ctl.slowFrom, T: s.sim.t * 1000, W: loc.omega, GZ: m.GZ, P: m.P, PWM: pwm, Z: zone, RUN: 1,
+                TS: s.sim.s, TC: s.sim.c, TL0: s.sim.L0});
+      }
+    }
+  };
+  s.timer = setInterval(tick, 20);
+  s.stop = () => clearInterval(s.timer);
+  setSource(s);
+  sendCfg();   // M5Stamp と同じく、つながったら今の設定を送る
+  keepAwake(true);
+}
+
+// ---------- 再生（monitor.py --replay と同じ。保存した CSV を時間どおりに再生する） ----------
+function parseCsv(text){
+  const lines = text.replace(/^﻿/, '').split(/\r?\n/).filter(l => l.trim() !== '');
+  if (!lines.length) return [];
+  const head = lines[0].split(',').map(h => h.trim());
+  const rows = [];
+  for (const line of lines.slice(1)) {
+    const cells = line.split(','), r = {};
+    head.forEach((h, i) => { const v = (cells[i] || '').trim(); if (FIELDS.includes(h) && v !== '' && isFinite(+v)) r[h] = +v; });
+    if ('S' in r && 'C' in r) rows.push(r);
+  }
+  return rows;
+}
+async function startReplay(file){
+  let rows;
+  try { rows = parseCsv(await file.text()); } catch (e) { flash('ファイルが読めませんでした'); return; }
+  if (!rows.length) { flash('この CSV には走行のデータがありません（monitor.py の走行ログを選んでください）'); return; }
+  const s = {kind: 'replay', status: `再生: ${file.name}`, send: () => false};
+  const t0 = rows[0].T || 0, w0 = performance.now();
+  let i = 0;
+  s.timer = setInterval(() => {
+    const el = performance.now() - w0;
+    while (i < rows.length && (rows[i].T || 0) - t0 <= el) Q.push(rows[i++]);
+    if (i >= rows.length) { clearInterval(s.timer); s.status += '（終わり）'; endSource(s); }
+  }, 20);
+  s.stop = () => clearInterval(s.timer);
+  setSource(s);
+}
+
+// ============================================================================
+// 表示と操作（monitor.py の Monitor と同じ）
+// ============================================================================
+const M = {hist: [], trail: [], last: null, cfgM5: null, dirty: {}, courseFromM5: false, msg: '', msgT: 0, preStatus: '', alVal: SETTINGS.AL[0]};
+const SV = {};   // スライダーの値
+for (const k in SETTINGS) SV[k] = SETTINGS[k][0];
+let mapDirty = true, graphDirty = true;
+
+function flash(t){ M.msg = t; M.msgT = performance.now(); }
+function sendCmd(cmd){
+  const ok = !!src && !src.ended && src.send(cmd);
+  flash(ok ? `送信: ${cmd}` : `送信できません（${cmd}）`);
+}
+document.querySelectorAll('.btns button[data-c]').forEach(b => { b.onclick = () => sendCmd(b.dataset.c); });
+
+// ---------- 走行の設定のスライダー: [キー, 名前, 最小, 最大, 刻み, 小数の桁, 列] ----------
+const SLIDERS = [
+  ['BF', '減速開始位置 [m手前]', 0.0, 6.0, 0.1, 1, 0],
+  ['SP', '減速中の PWM', 0, 255, 1, 0, 0],
+  ['SS', 'スタート直後の PWM', 0, 255, 1, 0, 0],
+  ['BE', '減速終わり位置 [m先]', 0.1, SLOPE_SLOW_UNTIL_MAX, 0.01, 2, 0],
+  ['BK', 'ブレーキ時間 [ms]', 0, BRAKE_MS_MAX, 10, 0, 0],
+  ['AL'],
+  ['AS', '学習の目標速度 [m/s]', 0.5, 5.0, 0.1, 1, 0],
+  ['LF', '減速開始位置 [m手前]', 0.0, 4.0, 0.1, 1, 1],
+  ['LP', '手前の PWM', 0, 255, 1, 0, 1],
+  ['LZ', '渡るときの PWM', 0, 255, 1, 0, 1],
+  ['LE', '減速終わり位置 [m先]', 0.0, K.LC_LEN, 0.01, 2, 1],
+  ['LK', 'ブレーキ時間 [ms]', 0, BRAKE_MS_MAX, 10, 0, 1],
+  ['MX', '全開の PWM', 0, 255, 1, 0, 1],
+];
+const DIGITS = {};
+for (const [k, label, lo, hi, step, dg, col] of SLIDERS) {
+  const host = $(col === 1 ? 'col1' : 'col0');
+  if (k === 'AL') {
+    host.insertAdjacentHTML('beforeend', '<div class="srow"><span>減速開始位置の自動学習</span><button id="bAl" type="button" style="grid-column:2/4"></button></div>');
+    continue;
+  }
+  DIGITS[k] = dg;
+  host.insertAdjacentHTML('beforeend',
+    `<label class="srow"><span>${label}</span><input type="range" min="${lo}" max="${hi}" step="${step}" value="${SV[k]}" data-k="${k}" aria-label="${col ? '立体交差・全開' : 'スロープ'}: ${label}"><output id="o_${k}"></output></label>`);
+}
+const fmtVal = (k, v) => (+v).toFixed(DIGITS[k]);
+const slider = k => document.querySelector(`#settings input[data-k="${k}"]`);
+function showSlider(k){ const el = slider(k); if (!el) return; el.value = SV[k]; $('o_' + k).textContent = fmtVal(k, SV[k]); }
+for (const k in DIGITS) showSlider(k);
+function showAl(){
+  const b = $('bAl');
+  b.textContent = M.alVal ? 'ON（進入速度で調整）' : 'OFF（スライダーで固定）';
+  b.classList.toggle('on', !!M.alVal);
+  b.setAttribute('aria-pressed', String(!!M.alVal));
+}
+showAl();
+$('settings').addEventListener('input', e => {
+  const k = e.target.dataset && e.target.dataset.k;
+  if (!k) return;
+  SV[k] = +e.target.value;
+  $('o_' + k).textContent = fmtVal(k, SV[k]);
+  M.dirty[k] = performance.now() / 1000;
+  mapDirty = true;
+});
+$('settings').addEventListener('change', e => {
+  const k = e.target.dataset && e.target.dataset.k;
+  if (k) M.dirty[k] = performance.now() / 1000;
+});
+$('bAl').onclick = () => { M.alVal = M.alVal ? 0 : 1; showAl(); M.dirty.AL = 0; };   // すぐ送る
+$('bSetdef').onclick = () => { M.dirty = {}; sendCmd('setdef'); };
+const value = k => k === 'AL' ? M.alVal : SV[k];
+
+function applyCfg(d){   // M5Stamp から届いた設定をスライダーに反映（動かし中のものはそのまま）
+  M.cfgM5 = d;
+  for (const k in DIGITS) {
+    if (k in d && !(k in M.dirty) && Math.abs(SV[k] - d[k]) > 1e-3) { SV[k] = d[k]; showSlider(k); mapDirty = true; }
+  }
+  if ('AL' in d && !('AL' in M.dirty)) { M.alVal = Math.trunc(d.AL); showAl(); }
+  if (log && src && src.kind === 'ble')   // どの設定で走ったか分かるように記録に残す
+    log.txt.push(`${hms()} ` + Object.keys(SETTINGS).filter(k => k in d).map(k => `${k}=${fmtG(d[k])}`).join(', '));
+}
+function applyCourseLine(d){   // M5Stamp から届いたコースの寸法で、推定の地図とコース図を作り直す
+  const keys = Object.keys(d).filter(k => k !== 'CRS');
+  if (!keys.length) return;   // 寸法の無い CRS 行（部品の並び）は、今のコースのまま
+  const first = !M.courseFromM5;
+  M.courseFromM5 = true;
+  $('crsFrom').hidden = false;
+  const changed = applyCourse(d);
+  if (changed || first) {
+    M.trail = [];
+    const el = slider('LE');   // 立体交差の減速終わり位置の上限はレーンチェンジ区間の長さ
+    el.max = K.LC_LEN;
+    if (SV.LE > K.LC_LEN) { SV.LE = K.LC_LEN; M.dirty.LE = performance.now() / 1000; }
+    showSlider('LE');
+    bgDirty = true; mapDirty = true;
+    flash('M5Stamp のコースに合わせてコース図を作り直しました');
+  }
+  if (log && src && src.kind === 'ble') {
+    const cv = courseValues();
+    log.txt.push(`${hms()} コース: ` + Object.entries(cv).map(([k, v]) => `${k}=${Array.isArray(v) ? '(' + v.join(', ') + ')' : v}`).join(', '));
+  }
+}
+function flushSettings(){   // スライダーから手を離して SEND_DELAY 秒たった設定を送る
+  const now = performance.now() / 1000;
+  for (const k of Object.keys(M.dirty)) {
+    if (now - M.dirty[k] >= SEND_DELAY) { delete M.dirty[k]; sendCmd(`set ${k} ${fmtG(value(k))}`); }
+  }
+  let st;
+  if (!M.cfgM5) st = '設定: M5Stamp からまだ届いていません（つながると自動で読み込みます）';
+  else if (Object.keys(M.dirty).length) st = '設定: 送信待ち…';
+  else if (Object.keys(SETTINGS).some(k => k in M.cfgM5 && Math.abs(value(k) - M.cfgM5[k]) > 1e-3)) st = '設定: ★ M5Stamp の設定と違います（送れていません）';
+  else st = '設定: M5Stamp に反映済み（止まっているときにフラッシュに保存）';
+  if ($('cfgSt').textContent !== st) $('cfgSt').textContent = st;
+}
+
+// ---------- 届いたデータを読む ----------
+function ingest(){
+  let got = false;
+  while (Q.length) {
+    const d = Q.shift();
+    if ('CFG' in d) { applyCfg(d); continue; }
+    if ('CRS' in d) { applyCourseLine(d); continue; }
+    got = true;
+    M.last = d;
+    M.hist.push(d);
+    if (log && src && src.kind === 'ble') logRow(d);
+    M.trail.push(carXY(d.L0 || 0, d.S));
+    if (M.trail.length > 60) M.trail.shift();
+  }
+  while (M.hist.length > 1 && (M.hist[M.hist.length - 1].T || 0) - (M.hist[0].T || 0) > HIST_SEC * 1000) M.hist.shift();
+  if (got) { mapDirty = true; graphDirty = true; }
+  return got;
+}
+
+// ---------- 減速を始める位置・終える位置 ----------
+function marks(d){
+  // スロープ: 動かし中や未接続ならスライダーの値、それ以外は M5Stamp が今使っている値（自動学習で動く）
+  const bf = d && 'BF' in d && !('BF' in M.dirty) ? d.BF : SV.BF;
+  const lf = SV.LF;
+  const slopePts = [], toRamp = {};
+  for (let l = 0; l < 3; l++) {
+    const lay = LAYOUT[l], dist = lay.laneDist(bf), s = pmod(K.RAMP_START - dist, lay.T);
+    slopePts.push(carXY(l, s));
+    toRamp[lay.physLane(s)] = dist;
+  }
+  const dists = Object.keys(toRamp).map(Number).sort((a, b) => a - b).map(ln => `${LANE_NAME[ln]} ${toRamp[ln].toFixed(2)}`).join(' / ');
+  const be = SV.BE, le = SV.LE;
+  return {
+    slopePts,
+    lcPt: carXY(OUTER, LAYOUT[OUTER].lc[0] - lf),
+    ends: [0, 1, 2].map(l => carXY(l, K.RAMP_START + LAYOUT[l].laneAfterRamp(be))),
+    lcEnd: carXY(OUTER, LAYOUT[OUTER].lc[0] + le),
+    slopeText: `◆ ここからスロープの減速（中央レーンで ${bf.toFixed(1)} m 手前）　上り坂までの道のり: ${dists} m`,
+    lcText: `◆ ここから立体交差の減速（${lf.toFixed(1)} m 手前）`,
+  };
+}
+
+// ---------- コース図 ----------
+const cvMap = $('map');
+let bg = null, bgDirty = true, mapGeo = null;
+function mapView(){ const rOut = K.R_WALL[OUTER], L = K.STRAIGHT; return {x0: -rOut - 0.06, x1: L + rOut + 0.06, y0: -rOut - 0.19, y1: rOut + 0.17}; }
+function setupMap(){
+  const v = mapView(), W = cvMap.clientWidth || 340, H = Math.round(W * (v.y1 - v.y0) / (v.x1 - v.x0)), dpr = window.devicePixelRatio || 1;
+  cvMap.style.height = H + 'px';
+  cvMap.width = Math.round(W * dpr); cvMap.height = Math.round(H * dpr);
+  const sc = W / (v.x1 - v.x0);
+  mapGeo = {W, H, dpr, sc, P: (x, y) => [(x - v.x0) * sc, (v.y1 - y) * sc]};
+  bg = document.createElement('canvas');
+  bg.width = cvMap.width; bg.height = cvMap.height;
+  const c = bg.getContext('2d');
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  drawCourseBody(c, mapGeo.P, sc);
+  bgDirty = false;
+}
+const FONT = '-apple-system,system-ui,"Hiragino Sans","Noto Sans JP",sans-serif';
+function drawCourseBody(c, P, sc){
+  c.fillStyle = '#fff'; c.fillRect(0, 0, mapGeo.W, mapGeo.H);
+  const poly = (pts, fill, stroke, lw) => {
+    c.beginPath();
+    pts.forEach(([x, y], i) => { const [px, py] = P(x, y); i ? c.lineTo(px, py) : c.moveTo(px, py); });
+    c.closePath();
+    if (fill) { c.fillStyle = fill; c.fill(); }
+    if (stroke) { c.strokeStyle = stroke; c.lineWidth = lw || 1; c.stroke(); }
+  };
+  const line = (pts, color, lw, dash) => {
+    c.beginPath();
+    pts.forEach(([x, y], i) => { const [px, py] = P(x, y); i ? c.lineTo(px, py) : c.moveTo(px, py); });
+    c.strokeStyle = color; c.lineWidth = lw; c.setLineDash(dash || []); c.stroke(); c.setLineDash([]);
+  };
+  const text = (t, x, y, o) => {
+    const [px, py] = P(x, y);
+    c.font = `${o.weight || 400} ${o.size || 10}px ${FONT}`;
+    c.textAlign = o.align || 'left'; c.textBaseline = o.base || 'alphabetic';
+    c.fillStyle = o.color || '#222';
+    c.fillText(t, px, py);
+  };
+  const rOut = K.R_WALL[OUTER], w = 0.115, rIn = rOut - 3 * w, L = K.STRAIGHT, band = rOut - rIn + 0.04;
+  const stadium = r => {
+    const pts = [];
+    for (let i = 0; i <= 40; i++) { const a = -PI / 2 + i * PI / 40; pts.push([L + r * Math.cos(a), r * Math.sin(a)]); }
+    for (let i = 0; i <= 40; i++) { const a = PI / 2 + i * PI / 40; pts.push([r * Math.cos(a), r * Math.sin(a)]); }
+    return pts;
+  };
+  poly(stadium(rOut + 0.02), '#d0d0d0', '#888');
+  poly(stadium(rIn - 0.02), '#ffffff', '#888');
+  const wedge = (cx, a0, a1, fill) => {
+    const R = rOut + 0.02, r = R - band, pts = [];
+    for (let i = 0; i <= 40; i++) { const a = rad(a0 + (a1 - a0) * i / 40); pts.push([cx + R * Math.cos(a), R * Math.sin(a)]); }
+    for (let i = 40; i >= 0; i--) { const a = rad(a0 + (a1 - a0) * i / 40); pts.push([cx + r * Math.cos(a), r * Math.sin(a)]); }
+    poly(pts, fill);
+  };
+  wedge(L, -90, 90, 'rgba(231,76,60,.55)');
+  wedge(0, 90, 270, 'rgba(46,100,200,.55)');
+  const box = (xf, xt, bottom, fill) => {
+    const a = Math.min(xf, xt), b = Math.max(xf, xt), y = bottom ? -rOut - 0.02 : rIn - 0.02;
+    poly([[a, y], [b, y], [b, y + band], [a, y + band]], fill);
+    return (a + b) / 2;
+  };
+  const x0 = K.C2_TO_START + K.START_TO_SLOPE;
+  let xm = box(x0, x0 + K.SLOPE_LEN, true, 'rgba(192,57,43,.25)');
+  box(K.C2_TO_START + K.RAMP_START, K.C2_TO_START + K.CREST + K.SLOPE_UP_LEN, true, 'rgba(192,57,43,.35)');
+  const xc = K.C2_TO_START + K.CREST;
+  line([[xc, -rOut - 0.02], [xc, -rIn + 0.02]], '#992222', 1.5, [2, 2]);
+  text('スロープ（上り→下り、点線が頂上）', xm, -rOut - 0.04, {align: 'center', base: 'top'});
+  xm = box(L - K.WAVE_LEN, L, false, 'rgba(39,174,96,.25)');
+  text('ウェーブ', xm, rOut + 0.04, {align: 'center', base: 'bottom'});
+  const lc0 = L - K.WAVE_LEN - K.LC_LEN;
+  xm = box(lc0, lc0 + K.LC_LEN, false, 'rgba(127,140,141,.25)');
+  text('レーンチェンジ（立体交差）', xm, rOut + 0.04, {align: 'center', base: 'bottom'});
+  const xs = K.C2_TO_START;
+  line([[xs, -rOut - 0.02], [xs, -rIn + 0.02]], '#000', 3);
+  text('START→', xs, -rIn + 0.05, {size: 11, weight: 700});
+  text('1コーナー', L + rIn - 0.07, 0, {align: 'right', base: 'middle', size: 11});
+  text('2コーナー', -rIn + 0.07, 0, {align: 'left', base: 'middle', size: 11});
+  // 各レーンの走行ライン（マシン中心）。レーンチェンジで隣のレーンへつながる
+  for (let l0 = 0; l0 < 3; l0++) {
+    const lay = LAYOUT[l0], n = 800, pts = [];
+    for (let i = 0; i <= n; i++) pts.push(carXY(l0, lay.T * i / n));
+    c.globalAlpha = 0.8;
+    line(pts, LANE_COLOR[l0], 1, [4, 3]);
+    c.globalAlpha = 1;
+  }
+}
+function diamond(c, x, y, r, fill, stroke, lw){
+  c.beginPath(); c.moveTo(x, y - r); c.lineTo(x + r, y); c.lineTo(x, y + r); c.lineTo(x - r, y); c.closePath();
+  c.fillStyle = fill; c.fill(); c.strokeStyle = stroke; c.lineWidth = lw; c.stroke();
+}
+function drawMap(mk){
+  const W = cvMap.clientWidth;
+  if (!mapGeo || bgDirty || Math.abs(W - mapGeo.W) > 1) setupMap();
+  const {dpr, P} = mapGeo, c = cvMap.getContext('2d');
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.drawImage(bg, 0, 0);
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const path = (pts, color, lw, alpha) => {
+    c.beginPath();
+    pts.forEach(([x, y], i) => { const [px, py] = P(x, y); i ? c.lineTo(px, py) : c.moveTo(px, py); });
+    c.globalAlpha = alpha || 1; c.strokeStyle = color; c.lineWidth = lw; c.stroke(); c.globalAlpha = 1;
+  };
+  // 減速を始める位置 ◆・終える位置 ◇
+  path(mk.slopePts, ZONE_COLOR[1], 2);
+  for (const p of mk.slopePts) { const [x, y] = P(...p); diamond(c, x, y, 4.5, ZONE_COLOR[1], '#000', 1); }
+  path(mk.ends, ZONE_COLOR[1], 1.5);
+  for (const p of mk.ends) { const [x, y] = P(...p); diamond(c, x, y, 4.5, '#fff', '#a05a00', 1.5); }
+  { const [x, y] = P(...mk.lcPt); diamond(c, x, y, 5.5, ZONE_COLOR[4], '#000', 1); }
+  { const [x, y] = P(...mk.lcEnd); diamond(c, x, y, 5, '#fff', '#6c3483', 1.5); }
+  const d = M.last;
+  if (!d) return;
+  if (M.trail.length > 1) path(M.trail, '#555', 2, 0.5);
+  if ('TS' in d) {   // 真の位置（デモのみ）
+    const [gx, gy] = P(...carXY(d.TL0, d.TS));
+    c.beginPath(); c.arc(gx, gy, 7, 0, 2 * PI); c.strokeStyle = '#888'; c.lineWidth = 2; c.stroke();
+  }
+  const z = Math.trunc(d.Z || 0);
+  const [x, y] = P(...carXY(d.L0 || 0, d.S));
+  c.beginPath(); c.arc(x, y, 7, 0, 2 * PI);
+  c.fillStyle = ZONE_COLOR[pmod(z, ZONE_COLOR.length)]; c.fill();
+  c.strokeStyle = '#fff'; c.lineWidth = 2; c.stroke();
+  c.font = `600 10px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'bottom';
+  const lbl = `${(d.V || 0).toFixed(1)} m/s`;
+  c.lineWidth = 3; c.strokeStyle = 'rgba(255,255,255,.85)'; c.strokeText(lbl, x, y - 9);
+  c.fillStyle = '#222'; c.fillText(lbl, x, y - 9);
+}
+
+// ---------- 状態の表示 ----------
+const esc = t => String(t).replace(/[&<>"]/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[ch]));
+let infoHtml = '';
+function updateInfo(){
+  const d = M.last;
+  let html;
+  if (!d) html = '<dd class="wait">データ待ち…\n\nM5Stamp の電源を入れて\n「開始/停止 (a)」で走行開始</dd>';
+  else {
+    const c = Math.trunc(d.C), lane = Math.trunc(d.LN || 0), z = Math.trunc(d.Z || 0);
+    const lay = LAYOUT[pmod(Math.trunc(d.L0 || 0), 3)];
+    const run = {0: '停止中', 1: '自動走行中', 2: '手押しテスト中（モーター停止）'}[Math.trunc('RUN' in d ? d.RUN : 1)] || '';
+    const rows = [
+      ['状態', run],
+      ['周回', `${Math.floor(c / 3) + 1} 周目（START 線 ${pmod(c, 3) + 1}/3 回目）`],
+      ['レーン', LANE_NAME[pmod(lane, 3)]],
+      ['区間', `${lay.section(d.S)}（${SEG_NAME[pmod(Math.trunc(d.SEG || 0), 5)]}）`],
+      ['位置', `START 線から ${d.S.toFixed(2)} m / ${lay.T.toFixed(2)} m`],
+      ['速度', `${(d.V || 0).toFixed(2)} m/s（最高速の学習値 ${(d.G || 0).toFixed(2)}）`],
+      ['制御', (d.PWM || 0) < 0 ? 'ブレーキ（短絡）' : `${ZONE_NAME[pmod(z, ZONE_NAME.length)]}　PWM ${Math.trunc(d.PWM || 0)}`],
+      ['旋回角', `${(d.PSI || 0).toFixed(0)}°`],
+    ];
+    if ('BF' in d) {
+      const av = d.AV || 0;
+      const how = M.cfgM5 && !(('AL' in M.cfgM5) ? M.cfgM5.AL : 1) ? '固定' : '自動学習';
+      rows.push(['スロープ', av > 0 ? `進入 ${av.toFixed(2)} m/s → 減速開始 ${d.BF.toFixed(1)} m 手前（${how}）`
+                                   : `減速開始 ${d.BF.toFixed(1)} m 手前（${how}、進入速度はまだ未計測）`]);
+    }
+    const gzMax = M.hist.reduce((a, h) => Math.max(a, Math.abs(h.GZ || 0)), 0);
+    rows.push(['ジャイロ', `最大 ${deg(gzMax).toFixed(0)}°/s（上限 2000）${gzMax > GYRO_WARN ? '　★限界に近い（向きが狂うおそれ）' : ''}`]);
+    if ('TS' in d) {
+      const err = alongError({S: d.TS, C: d.TC}, {S: d.S, C: d.C, L0: d.L0});
+      rows.push(['推定誤差', `${err >= 0 ? '+' : ''}${err.toFixed(2)} m（デモのみ）`]);
+    }
+    html = rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('');
+  }
+  if (html !== infoHtml) { $('info').innerHTML = html; infoHtml = html; }
+}
+function updateStatus(){
+  const now = performance.now();
+  let st = M.preStatus || (src ? src.status : 'つないでいません（M5 につなぐ・デモ・再生）');
+  if (now - M.msgT < 3000) st += `　${M.msg}`;
+  if (log && src && src.kind === 'ble') st += `　記録: ${log.rows.length} 行`;
+  if ($('status').textContent !== st) $('status').textContent = st;
+  const ls = log ? `${log.name}.csv（${log.rows.length} 行）と ${log.name}_設定.txt（${log.txt.length} 行）` : 'M5 につなぐと自動で記録します（monitor.py と同じ形。PC の「ミニ四駆_走行ログ」に入れると monitor.py --replay で再生できます）';
+  if ($('logSt').textContent !== ls) $('logSt').textContent = ls;
+  $('bSaveCsv').disabled = !log || !log.rows.length;
+  $('bSaveTxt').disabled = !log || !log.txt.length;
+}
+function updateMarkText(mk){
+  if ($('mkSlope').textContent !== mk.slopeText) $('mkSlope').textContent = mk.slopeText;
+  if ($('mkLc').textContent !== mk.lcText) $('mkLc').textContent = mk.lcText;
+}
+
+// ---------- グラフ（10 秒） ----------
+function drawGraph(cv, o){
+  const W = cv.clientWidth || 340, H = cv.clientHeight || 150, dpr = window.devicePixelRatio || 1;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  const c = cv.getContext('2d');
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.fillStyle = '#fff'; c.fillRect(0, 0, W, H);
+  const L = 34, R = o.y2 ? 34 : 8, T = 8, B = o.xlabel ? 30 : 18, pw = W - L - R, ph = H - T - B;
+  const X = t => L + (t + HIST_SEC) / HIST_SEC * pw;
+  const Y = (v, lim) => T + (lim[1] - v) / (lim[1] - lim[0]) * ph;
+  c.font = `10px ${FONT}`; c.fillStyle = '#555'; c.strokeStyle = '#e3e6ea'; c.lineWidth = 1;
+  c.textAlign = 'right'; c.textBaseline = 'middle';
+  for (const v of o.yt) { const y = Y(v, o.ylim); c.beginPath(); c.moveTo(L, y); c.lineTo(L + pw, y); c.stroke(); c.fillText(String(v), L - 3, y); }
+  if (o.y2) { c.textAlign = 'left'; for (const v of o.y2t) c.fillText(String(v), L + pw + 3, Y(v, o.y2)); }
+  c.textAlign = 'center'; c.textBaseline = 'top';
+  for (let t = -10; t <= 0; t += 2) { const x = X(t); c.beginPath(); c.moveTo(x, T); c.lineTo(x, T + ph); c.stroke(); c.fillText(String(t), x, T + ph + 3); }
+  if (o.xlabel) c.fillText(o.xlabel, L + pw / 2, T + ph + 15);
+  c.strokeStyle = '#999'; c.strokeRect(L, T, pw, ph);
+  c.save(); c.translate(9, T + ph / 2); c.rotate(-PI / 2); c.textBaseline = 'middle'; c.fillStyle = '#333'; c.fillText(o.ylabel, 0, 0); c.restore();
+  if (o.y2label) { c.save(); c.translate(W - 6, T + ph / 2); c.rotate(PI / 2); c.textBaseline = 'middle'; c.fillStyle = '#333'; c.fillText(o.y2label, 0, 0); c.restore(); }
+  if (o.extra) o.extra(c, X, Y, L, T, pw, ph);
+  const h = M.hist;
+  c.save(); c.beginPath(); c.rect(L, T, pw, ph); c.clip();
+  if (h.length > 1) {
+    const tEnd = (h[h.length - 1].T || 0) / 1000;
+    for (const s of o.series) {
+      c.beginPath();
+      h.forEach((d, i) => { const x = X((d.T || 0) / 1000 - tEnd), y = Y(d[s.k] || 0, s.lim); i ? c.lineTo(x, y) : c.moveTo(x, y); });
+      c.strokeStyle = s.color; c.lineWidth = s.lw; c.stroke();
+    }
+  }
+  c.restore();
+  // 凡例
+  c.font = `10px ${FONT}`; c.textAlign = 'left'; c.textBaseline = 'middle';
+  let lx = L + 6;
+  for (const s of o.series) {
+    c.strokeStyle = s.color; c.lineWidth = 2; c.beginPath(); c.moveTo(lx, T + 9); c.lineTo(lx + 14, T + 9); c.stroke();
+    c.fillStyle = '#222'; c.fillText(s.name, lx + 17, T + 9);
+    lx += 24 + c.measureText(s.name).width;
+  }
+}
+function drawGraphs(){
+  const VL = [0, 15], PL = [0, 270], WL = [-38, 38];
+  drawGraph($('gV'), {ylim: VL, yt: [0, 5, 10, 15], y2: PL, y2t: [0, 90, 180, 270], ylabel: '速度 [m/s]', y2label: 'PWM',
+    series: [{k: 'V', lim: VL, color: '#2c3e50', lw: 1.5, name: '推定速度'}, {k: 'PWM', lim: PL, color: '#e67e22', lw: 1, name: 'PWM'}]});
+  drawGraph($('gW'), {ylim: WL, yt: [-30, -20, -10, 0, 10, 20, 30], ylabel: '[rad/s] / [°]', xlabel: '時間 [s]',
+    series: [{k: 'W', lim: WL, color: '#c0392b', lw: 1, name: '旋回角速度'}, {k: 'P', lim: WL, color: '#16a085', lw: 1, name: 'ピッチ角 [°]'}],
+    extra: (c, X, Y, L, T, pw) => {
+      const lim = rad(2000);
+      c.strokeStyle = '#c0392b'; c.lineWidth = 1; c.setLineDash([2, 2]);
+      for (const v of [-lim, lim]) { const y = Y(v, WL); c.beginPath(); c.moveTo(L, y); c.lineTo(L + pw, y); c.stroke(); }
+      c.setLineDash([]);
+      c.fillStyle = '#c0392b'; c.font = `9px ${FONT}`; c.textAlign = 'right'; c.textBaseline = 'top';
+      c.fillText('ジャイロの上限 2000°/s', L + pw - 3, T + 3);
+    }});
+}
+
+// ---------- 走行ログ（monitor.py と同じ形の CSV と、設定の記録） ----------
+let log = null;
+const p2 = n => String(n).padStart(2, '0');
+const hms = (t = new Date()) => `${p2(t.getHours())}:${p2(t.getMinutes())}:${p2(t.getSeconds())}`;
+function startLog(){
+  const t = new Date();
+  log = {name: `${t.getFullYear()}${p2(t.getMonth() + 1)}${p2(t.getDate())}_${hms(t).replace(/:/g, '')}`, rows: [], txt: []};
+}
+function logRow(d){ log.rows.push([(Date.now() / 1000).toFixed(3), ...FIELDS.map(k => k in d ? String(d[k]) : '')].join(',')); }
+async function saveFile(name, text, type){
+  const file = new File([text], name, {type});
+  if (IS_IOS && navigator.canShare && navigator.share) {   // iPhone は共有から「ファイルに保存」
+    try { if (navigator.canShare({files: [file]})) { await navigator.share({files: [file]}); return; } }
+    catch (e) { if (e && e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+$('bSaveCsv').onclick = () => { if (log) saveFile(`${log.name}.csv`, ['PC_TIME', ...FIELDS].join(',') + '\r\n' + log.rows.map(r => r + '\r\n').join(''), 'text/csv'); };
+$('bSaveTxt').onclick = () => { if (log) saveFile(`${log.name}_設定.txt`, log.txt.map(r => r + '\n').join(''), 'text/plain'); };
+
+// ---------- つなぐ・切る ----------
+$('bBle').onclick = connectBle;
+$('bDemo').onclick = startDemo;
+$('bReplay').onclick = () => $('fReplay').click();
+$('fReplay').onchange = () => { const f = $('fReplay').files[0]; $('fReplay').value = ''; if (f) startReplay(f); };
+$('bClose').onclick = () => { if (isActive(src)) endSource(src, src.kind === 'ble' ? '切断しました' : (src.kind === 'demo' ? 'デモを止めました' : src.status + '（止めました）')); };
+$('bCopy').onclick = async () => {
+  try { await navigator.clipboard.writeText(location.href.split('#')[0]); flash('アドレスをコピーしました'); }
+  catch (e) { flash('コピーできませんでした。アドレスを長押しして選んでください'); }
+};
+
+// 画面をつけたままにする（できるブラウザだけ）
+let wake = null;
+async function keepAwake(on){
+  try {
+    if (on && 'wakeLock' in navigator && !wake) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); }
+    if (!on && wake) { await wake.release(); wake = null; }
+  } catch (e) {}
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && isActive(src)) keepAwake(true); });
+
+// ---------- 画面の更新 ----------
+// 受け取り・記録・設定の送信はタイマーで（画面が隠れて絵を描かない間も止めない）。絵は描ける時だけ描く
+let lastSlow = 0, lastMk = '', lastGraph = 0;
+function tick(){
+  try {
+    ingest();
+    flushSettings();
+    const now = performance.now();
+    if (now - lastSlow > 100) { lastSlow = now; updateInfo(); updateStatus(); }
+  } catch (e) { console.error(e); }
+}
+setInterval(tick, 40);
+function frame(now){
+  requestAnimationFrame(frame);
+  try {
+    const mk = marks(M.last);
+    const key = mk.slopeText + mk.lcText + SV.BE + SV.LE;
+    if (key !== lastMk) { lastMk = key; mapDirty = true; updateMarkText(mk); }
+    if (mapDirty || bgDirty || !mapGeo || Math.abs(cvMap.clientWidth - mapGeo.W) > 1) { drawMap(mk); mapDirty = false; }
+    if (graphDirty && now - lastGraph > 100) { lastGraph = now; drawGraphs(); graphDirty = false; }
+  } catch (e) { console.error(e); }
+}
+new ResizeObserver(() => { mapDirty = true; graphDirty = true; }).observe(document.body);
+requestAnimationFrame(frame);
+
+$('urlTxt').textContent = location.href.split('#')[0];
+if (!navigator.bluetooth) $('howto').hidden = false;
+}
+</script>
+</body>
+</html>
