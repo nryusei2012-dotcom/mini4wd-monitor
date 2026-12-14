@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <!--
-  ミニ四駆AI 走行モニター（スマホ版。PC の iikannji2.py と同じものを見る）
+  ミニ四駆AI 走行モニター（スマホ版。PC の iikannji2.py / iikannji3.py と同じものを見る）
     ・Android の Chrome で開く（https のページか localhost。Chrome 137 以降）
     ・Arduino Nano（HC-06）と Pico W（Pico_BT）は Bluetooth クラシック → 「Nano・Pico W」ボタン
       先に Android の設定 → Bluetooth で、HC-06 / Pico_BT とペアリングしておく
@@ -48,6 +48,7 @@ canvas{display:block;width:100%}
 .stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:8px}
 .stats div{background:#1b212c;border-radius:6px;padding:4px 7px}
 .stats div.w2{grid-column:span 2}
+.stats div[hidden]{display:none}
 .stats b{display:block;font-size:12px;color:var(--dim);font-weight:600}
 .stats span{font-size:17px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
 .stats span small{font-size:12px;font-weight:600;color:var(--dim)}
@@ -70,11 +71,12 @@ form input{flex:1;min-height:44px;font-size:16px;border-radius:8px;border:1px so
 details>summary{cursor:pointer;font-weight:800;font-size:15px;min-height:32px;display:flex;align-items:center;gap:6px}
 details>summary::-webkit-details-marker{color:var(--dim)}
 .hint{font-size:12px;color:var(--dim);margin:4px 2px 6px}
-.srow{display:grid;grid-template-columns:8.2em minmax(0,1fr) 3.4em;align-items:center;gap:8px;min-height:40px;font-size:13px}
+.srow{display:grid;grid-template-columns:8.2em minmax(0,1fr) 4em;align-items:center;gap:8px;min-height:40px;font-size:13px}
 .srow b{color:var(--dim);font-weight:600;margin-left:4px;font-size:12px}
 .srow input{width:100%;height:30px;margin:0;accent-color:var(--accent)}
 .srow input:disabled{opacity:.4}
-.srow output{text-align:right;font-weight:700;font-variant-numeric:tabular-nums}
+.srow output{text-align:right;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.srow output.ms::after{content:" m/s";font-size:11px;font-weight:600;color:var(--dim)}
 .srow.gap{margin-top:6px;border-top:1px solid var(--line);padding-top:6px}
 #bCanvas{aspect-ratio:3/2;background:#151a23;border-radius:8px;margin-top:8px}
 #bInfo{font-size:13px;margin:6px 2px 0;min-height:2.9em;overflow-wrap:anywhere}
@@ -123,6 +125,7 @@ body:not([data-mode="loc"]) .locOnly{display:none}
         <button id="bClose" disabled>切る</button>
       </div>
       <label class="demoSel">デモ<select id="demoCourse"></select></label>
+      <label class="demoSel blkOnly" id="demoUnitRow">デモの速さ<select id="demoUnit"><option value="mps">m/s で決める（新しいプログラム）</option><option value="pwm">PWM で決める（前のプログラム）</option></select></label>
       <p id="note"></p>
     </section>
     <section>
@@ -136,6 +139,7 @@ body:not([data-mode="loc"]) .locOnly{display:none}
         <div><b>モーター</b><span id="vSpd">-</span></div>
         <div><b>速さ</b><span id="vVel">-</span></div>
         <div><b>方位</b><span id="vHdg">-</span></div>
+        <div class="w2" id="tgtBox" hidden><b>目標の速さ</b><span id="vTgt">-</span></div>
       </div>
       <div id="lstats" class="stats locOnly">
         <div><b>状態</b><span id="lRun">-</span></div>
@@ -203,7 +207,7 @@ body:not([data-mode="loc"]) .locOnly{display:none}
     <section class="blkOnly">
       <details id="speedBox">
         <summary>速さを変える</summary>
-        <p class="hint">つまみを動かして指をはなすと、つないでいる車（デモも）に SPD: などのコマンドを送ります。速さは 0〜255（255 がいちばん速い）。<br>「スタート時」は、スタートしてから最初のカーブに入るまで（途中のスロープも）の速さです。「なし」なら、下の種類ごとの速さのまま走ります。小さすぎると、動き出せなかったりスロープを登れなかったりします。</p>
+        <p class="hint">つまみを動かして指をはなすと、つないでいる車（デモも）に SPD: などのコマンドを送ります。<b id="unitTxt"></b><br>「スタート時」は、スタートしてから最初のカーブに入るまで（途中のスロープも）の速さです。「なし」なら、下の種類ごとの速さのまま走ります。<span id="slowTxt"></span></p>
         <div id="spdRows"></div>
         <p id="stOld" class="hint" hidden>この車に入っているプログラムは、まだ「スタート時」に対応していません。新しいプログラムを書き込むと使えます。</p>
         <div class="row" style="margin-top:8px">
@@ -368,7 +372,7 @@ function probsFromS(g, s, sig){
 }
 
 // ===================== 受け取ったデータ =====================
-const st = {info: null, geom: null, blk: null, lap: null, name: '', prb: null, spd: null, vel: null, s: null, sig: null, hdg: null, probs: [], fromPrbs: false};
+const st = {info: null, geom: null, blk: null, lap: null, name: '', prb: null, spd: null, tgt: null, vel: null, s: null, sig: null, hdg: null, probs: [], fromPrbs: false};
 const HIST = 180;
 const sens = {ACC: [[], [], []], GYR: [[], [], []], MAG: [[], [], []]};
 const sensLast = {ACC: null, GYR: null, MAG: null};
@@ -593,8 +597,9 @@ function applyBlk(line){
   const num = k => (k in d && d[k] !== '' && isFinite(+d[k])) ? +d[k] : null;
   st.blk = num('BLK'); st.lap = num('LAP'); st.name = d.NAME || '';
   st.spd = num('SPD'); st.vel = num('VEL'); st.s = num('S'); st.sig = num('SIG'); st.hdg = num('HDG');
-  st.prb = num('PRB');
+  st.prb = num('PRB'); st.tgt = num('TGT');
   setMode('blk');
+  if (st.tgt !== null ? !unitKnown || unit !== 'mps' : !unitKnown) setUnit(st.tgt === null ? 'pwm' : 'mps');   // TGT（目標の速さ）を送ってくるのは、m/s で決める車だけ
   for (const k of ['ACC', 'GYR', 'MAG']) {
     if (!d[k]) continue;
     const v = d[k].split('_').map(Number);
@@ -760,7 +765,9 @@ function setButtons(){
   const on = !!link;
   for (const id of ['bSerial', 'bBle', 'bDemo']) $(id).disabled = on;
   for (const id of ['bClose', 'bStart', 'bStop']) $(id).disabled = !on;
-  document.querySelectorAll('#quick button, #spdRows input, #spdDef, #spdRead, #locSet input, #locSetDef, #locSetRead').forEach(b => b.disabled = !on);
+  document.querySelectorAll('#quick button, #spdDef, #spdRead, #locSet input, #locSetDef, #locSetRead').forEach(b => b.disabled = !on);
+  spdEnable();
+  $('demoUnit').disabled = on && link.kind !== 'デモ';
   $('demoCourse').disabled = on && link.kind !== 'デモ';   // 本物の車につないでいるときは使わない（車には MAP: を送る）
   bButtons();
   locCrsButtons();
@@ -769,6 +776,9 @@ function setButtons(){
 
 function onConnected(l){
   link = l; courseOk = false; rxText = ''; infoAsked = false; mtuWarned = false;
+  unitKnown = false; spdOk = false; infoTries = 0; st.tgt = null;   // つまみの単位と値は、車の返事を見てから
+  $('stOld').hidden = true;
+  document.querySelectorAll('#spdRows input').forEach(el => spdShow(el, '…'));
   stopWait = null; stopMsg = '';
   clearTimeout(crsTimer); crsWait = null;
   loc.cfgOk = false; loc.d = null; loc.hist = []; loc.trail = []; loc.car = null; loc.lastRun = null; loc.sent = null;
@@ -781,6 +791,7 @@ function onConnected(l){
     if (!link) return;
     if (!courseOk) send((link.loc ? '' : 'MON:1\nCRS?\n') + (link.loc || link.kind === 'BLE' ? 'getcrs\ngetcfg\n' : ''));
     else if (mode === 'loc' && !loc.cfgOk) send('getcfg\n');
+    else if (mode === 'blk' && infoAsked && !spdOk && infoTries < 3) { infoTries++; send('INFO\n'); }   // 速さの設定の返事が来なかった → もう一度
   };
   ask();
   askTimer = setInterval(ask, 2000);
@@ -870,7 +881,7 @@ async function connectBle(){
 async function disconnect(){
   if (!link) return;
   const l = link;
-  await send('cmds\n');   // 切る前に車を止める（PC の iikannji2.py と同じ）
+  await send('cmds\n');   // 切る前に車を止める（PC の iikannji2.py / iikannji3.py と同じ）
   try { await l.close(); } catch (e) {}
   onDisconnected();
 }
@@ -911,6 +922,13 @@ $('demoCourse').addEventListener('change', async () => {
   const c = 'MAP:' + selPattern();
   send(c + '\n'); log('> ' + c);
 });
+$('demoUnit').addEventListener('change', async () => {   // 速さの決め方を変えた → デモを始めなおす
+  if (!link || link.kind !== 'デモ' || link.loc) return;
+  const l = link;
+  try { await l.close(); } catch (e) {}
+  onDisconnected();
+  startDemo();
+});
 
 // デモの車の速さの設定（本物の車と同じコマンドで変える: ST: / SPD: / BSPD: / PRE: / BRK: / SPDDEF / INFO）
 //   本物の車はフラッシュに残すので、デモはスマホに残す。初期値は 3 台共通の値
@@ -918,20 +936,31 @@ const SPEED_TYPES = 'SLRWVAOD';
 const DEF_TYPE_SPEED = {S: 255, L: 255, R: 255, W: 100, V: 100, A: 100, O: 100, D: 100};
 const DEF_PRE = 0.30, DEF_BRK = 100, PRE_MAX = 3.0, BRK_MAX = 500;
 const DEMO_SET_KEY = 'mini4wd-demo-speed-v1';
-const demoDefaults = () => ({type: {...DEF_TYPE_SPEED}, pre: DEF_PRE, brk: DEF_BRK, start: 0});
+const DEF_TYPE_MPS = {S: 3.0, L: 1.5, R: 1.5, W: 1.5, V: 1.5, A: 1.5, O: 1.5, D: 1.5}, DEF_PRE_MPS = 0.10;   // m/s の車（〜_hayasa.ino）の初期値
+const DEMO_SET_KEY_MPS = 'mini4wd-demo-speed-mps-v1';
+let demoMps = false;      // デモの車が m/s で速さを決める車か
+const demoSpeedOk = x => (demoMps ? x >= MPS_MIN && x <= MPS_MAX : x >= 0 && x <= 255);
+const demoDefaults = () => (demoMps ? {type: {...DEF_TYPE_MPS}, pre: DEF_PRE_MPS, brk: DEF_BRK, start: 0}
+  : {type: {...DEF_TYPE_SPEED}, pre: DEF_PRE, brk: DEF_BRK, start: 0});
 let demoSet = demoDefaults();
-try {
-  const sv = JSON.parse(localStorage.getItem(DEMO_SET_KEY) || 'null');
-  if (sv && sv.type) {
-    for (const c of SPEED_TYPES) { const x = +sv.type[c]; if (x >= 0 && x <= 255) demoSet.type[c] = Math.round(x); }
-    if (+sv.pre >= 0 && +sv.pre <= PRE_MAX) demoSet.pre = +sv.pre;
-    if (+sv.brk >= 0 && +sv.brk <= BRK_MAX) demoSet.brk = Math.round(+sv.brk);
-    if (+sv.start >= 0 && +sv.start <= 255) demoSet.start = Math.round(+sv.start);
-  }
-} catch (e) {}
-const saveDemoSet = () => { try { localStorage.setItem(DEMO_SET_KEY, JSON.stringify(demoSet)); } catch (e) {} };
+function loadDemoSet(){
+  demoSet = demoDefaults();
+  try {
+    const sv = JSON.parse(localStorage.getItem(demoMps ? DEMO_SET_KEY_MPS : DEMO_SET_KEY) || 'null');
+    const rd = x => (demoMps ? Math.round(x * 100) / 100 : Math.round(x));
+    if (sv && sv.type) {
+      for (const c of SPEED_TYPES) { const x = +sv.type[c]; if (demoSpeedOk(x)) demoSet.type[c] = rd(x); }
+      if (+sv.pre >= 0 && +sv.pre <= PRE_MAX) demoSet.pre = +sv.pre;
+      if (+sv.brk >= 0 && +sv.brk <= BRK_MAX) demoSet.brk = Math.round(+sv.brk);
+      if (+sv.start === 0 || demoSpeedOk(+sv.start)) demoSet.start = rd(+sv.start);
+    }
+  } catch (e) {}
+}
+const saveDemoSet = () => { try { localStorage.setItem(demoMps ? DEMO_SET_KEY_MPS : DEMO_SET_KEY, JSON.stringify(demoSet)); } catch (e) {} };
 
 function startDemo(){
+  demoMps = $('demoUnit').value === 'mps';
+  loadDemoSet();
   const MAX_BLOCKS_BIG = 128, MAX_BLOCKS_NANO = 48;   // Pico W・M5StampS3 / Arduino Nano のブロック数の上限
   let pattern, info, g;
   const setPattern = p => {
@@ -941,11 +970,13 @@ function startDemo(){
   };
   setPattern(selPattern());
   const crsLine = () => `CRS:${pattern}|SLEN:0.5390|RAD:0.5455|LAP:${info.lap}|N:${info.codes.length}|STOP:${stopBlock}`;
-  const TOP = 3.5;                 // デモの車の、PWM 255 での速さ [m/s]
+  const TOP = demoMps ? 4.0 : 3.5;   // デモの車の、PWM 255 での速さ [m/s]
   let run = true, s = 0, v = 0, laps = 0, sig = 0.03, timer = null;
   let fromStart = false;           // 「止める」の後の「スタート」は、スタートの線から走りなおす（スタート時の速さも確かめられる）
   let blockSpeed = [];             // ブロックごとの速度（BSPD:。無い所は種類の速度）
   let prevTarget = 0, brakeLeft = 0, shownPwm = 0;
+  let slowFor = -1, gc = TOP;      // m/s の車: 先に減速しているブロック・カーブで PWM 255 のときの速さ（走りながら覚える）
+  const TOP_CORNER = 2.9;          // デモの車の、カーブでの本当の値（抵抗で遅くなる）
   // 止まるブロック（本物の車と同じ決め方）: 番号・止まる所（スタートからの通算 m）・近いので遅くしている・電源を切った
   let stopBlock = -1, stopTarget = 0, stopSlow = false, stopCut = false;
   const stopDist = () => {   // 今止めたら、あと何 m 進んで止まるか（ブレーキ → 惰性）
@@ -967,7 +998,33 @@ function startDemo(){
   // スタート時の速さ（ST:）: スタートしてから最初のコーナーに入るまで（1 周目だけ）。BSPD: のブロックはそちらを使う
   const runSpeed = (j, i) => (demoSet.start > 0 && laps === 0 && j >= i && !(blockSpeed[j] >= 0)
     && !g.segs.slice(0, j + 1).some(sg => sg.t) ? demoSet.start : speedOfBlock(j));
+  // m/s の車: 今の速さから落とすのに要る距離を計算して、その手前から下げる（〜_hayasa.ino の decideSpeed と同じ）
+  const decideMps = (i, x) => {
+    let sp = runSpeed(i, i), v1 = v, db = 0, now = -1;
+    if (demoSet.brk > 0 && v > 1.0) for (let t = 0; t < demoSet.brk; t += 10) { v1 = Math.max(0, v1 - Math.min(v1 / 0.2, 8) * 0.01); db += v1 * 0.01; }
+    let d = g.segs[i].start + g.segs[i].len - x;
+    for (let k = 1; k < g.segs.length && d < 4; k++) {
+      const j = (i + k) % g.segs.length, to = runSpeed(j, i);
+      if (to < sp) {
+        const need = demoSet.pre + (v1 > to ? db + (v1 - to) * 0.5 : v > to ? db * (v - to) / (v - v1) : 0);
+        if (j === slowFor || d < need) { sp = to; now = j; }
+      }
+      d += g.segs[j].len;
+    }
+    slowFor = now;
+    if (stopBlock >= 0 && distToStop() <= stopDist() + 1.5) stopSlow = true;
+    return stopSlow ? Math.min(sp, 1.5) : sp;
+  };
+  // 目標の速さ → PWM（〜_hayasa.ino の pwmForSpeed と同じ）
+  const pwmForSpeed = (to, corner) => {
+    const err = to - v, u = (to + 1.5 * err) * 255 / (corner ? gc : TOP);
+    if (u >= 255) return 255;
+    if (u <= 0) return 0;
+    if (corner) gc = Math.min(1.5 * TOP, Math.max(0.4 * TOP, gc * (1 - 1.5 * 0.01 * Math.max(-0.5, Math.min(0.5, err / to)))));
+    return Math.trunc(u);
+  };
   const decideSpeed = (i, x) => {
+    if (demoMps) return decideMps(i, x);
     let sp = runSpeed(i, i);
     if (demoSet.pre > 0) {
       let d = g.segs[i].start + g.segs[i].len - x;
@@ -983,7 +1040,8 @@ function startDemo(){
   };
   const printInfo = () => {   // 本物の車の INFO と同じ形（[SPD] の行で、画面の「速さを変える」もそろう）
     out(`[INFO] blocks=${g.segs.length} lap=${info.lap} course=${g.total.toFixed(2)}m SLEN=0.539 RAD=0.546 TOP=${TOP.toFixed(2)}（デモ）`);
-    out('[SPD] ' + [...SPEED_TYPES].map(c => `${c}=${demoSet.type[c]}`).join(',') + ` PRE=${demoSet.pre.toFixed(2)} BRK=${demoSet.brk} ST=${demoSet.start} STOP=${stopBlock}`);
+    const f = x => (demoMps ? x.toFixed(2) : x);
+    out('[SPD] ' + [...SPEED_TYPES].map(c => `${c}=${f(demoSet.type[c])}`).join(',') + ` PRE=${demoSet.pre.toFixed(2)} BRK=${demoSet.brk} ST=${f(demoSet.start)} STOP=${stopBlock}${demoMps ? ' UNIT=MPS' : ''}`);
     out('[BLOCK] ' + g.segs.map((sg, i) => `${i}:${sg.code}:${speedOfBlock(i)}${blockSpeed[i] >= 0 ? '*' : ''}`).join(' '));
   };
   const cmd = c => {
@@ -996,10 +1054,10 @@ function startDemo(){
     }
     else if (/^SPD:/i.test(c)) {   // SPD:W=150,V=120
       for (const item of c.slice(4).split(',').map(x => x.trim()).filter(Boolean)) {
-        const m = item.match(/^([A-Za-z])=(\d+)$/);
+        const m = item.match(demoMps ? /^([A-Za-z])=(\d+(?:\.\d+)?)$/ : /^([A-Za-z])=(\d+)$/);
         const t = m ? m[1].toUpperCase() : '', val = m ? +m[2] : -1;
-        if (SPEED_TYPES.includes(t) && val >= 0 && val <= 255) demoSet.type[t] = val;
-        else out(`[ERR] ${item} は使えません（文字は SLRWVAOD、値は 0〜255）`);
+        if (t && SPEED_TYPES.includes(t) && demoSpeedOk(val)) demoSet.type[t] = val;
+        else out(`[ERR] ${item} は使えません（文字は SLRWVAOD、値は${demoMps ? ' m/s で 0.8〜9.0' : ' 0〜255'}）`);
       }
       saveDemoSet(); printInfo();
     }
@@ -1007,19 +1065,19 @@ function startDemo(){
       const body = c.slice(5).trim();
       if (/^CLEAR$/i.test(body)) blockSpeed = [];
       else {
-        const m = body.match(/^(\d+)=(-?\d+)$/);
+        const m = body.match(demoMps ? /^(\d+)=(-1|\d+(?:\.\d+)?)$/ : /^(\d+)=(-?\d+)$/);
         const i = m ? +m[1] : -1, val = m ? +m[2] : -2;
-        if (m && i < g.segs.length && val >= -1 && val <= 255) blockSpeed[i] = val;
-        else out(`[ERR] BSPD:ブロック番号=速度 の形で（番号 0〜${g.segs.length - 1}、速度 0〜255、-1 で解除）`);
+        if (m && i < g.segs.length && (val === -1 || demoSpeedOk(val))) blockSpeed[i] = val;
+        else out(`[ERR] BSPD:ブロック番号=速さ の形で（番号 0〜${g.segs.length - 1}、速さ${demoMps ? ' m/s で 0.8〜9.0' : ' 0〜255'}、-1 で解除）`);
       }
       printInfo();
     }
     else if (/^PRE:/i.test(c)) { const val = parseFloat(c.slice(4)); if (val >= 0 && val <= PRE_MAX) demoSet.pre = val; saveDemoSet(); printInfo(); }
     else if (/^BRK:/i.test(c)) { const val = parseInt(c.slice(4), 10); if (val >= 0 && val <= BRK_MAX) demoSet.brk = val; saveDemoSet(); printInfo(); }
     else if (/^ST:/i.test(c)) {
-      const m = c.slice(3).trim().match(/^\d+$/), val = m ? +m[0] : -1;
-      if (val >= 0 && val <= 255) demoSet.start = val;
-      else out('[ERR] ST:速度 の形で（0〜255、0 でなし）');
+      const m = c.slice(3).trim().match(demoMps ? /^\d+(?:\.\d+)?$/ : /^\d+$/), val = m ? +m[0] : -1;
+      if (val === 0 || demoSpeedOk(val)) demoSet.start = val;
+      else out(`[ERR] ST:速さ の形で（${demoMps ? 'm/s で 0.8〜9.0' : '0〜255'}、0 でなし）`);
       saveDemoSet(); printInfo();
     }
     else if (/^SPDDEF$/i.test(c)) { demoSet = demoDefaults(); blockSpeed = []; saveDemoSet(); printInfo(); }
@@ -1063,7 +1121,8 @@ function startDemo(){
         stopCut = true;
         brakeLeft = demoSet.brk > 0 && v > 1.0 ? demoSet.brk / 1000 : 0;
       }
-      const target = run && !stopCut ? decideSpeed(segAt(s), s) : 0;
+      const at = segAt(s), target = run && !stopCut ? decideSpeed(at, s) : 0;
+      let pwm = target;
       if (stopCut) {
         prevTarget = 0;
         if (brakeLeft <= 0 && v < 0.05) {
@@ -1072,16 +1131,18 @@ function startDemo(){
         }
       } else if (run) {
         // 速度を大きく下げる所の始まりに、少しだけブレーキ（本物の車と同じ: 50 以上下がって、1 m/s より速いとき）
-        if (demoSet.brk > 0 && target <= prevTarget - 50 && v > 1.0) brakeLeft = demoSet.brk / 1000;
-        if (target > prevTarget) brakeLeft = 0;
+        //   m/s の車は 0.3 m/s 以上下がるとき。目標まで落ちたら、途中でもやめる
+        if (demoSet.brk > 0 && target <= prevTarget - (demoMps ? 0.3 : 50) && v > 1.0) brakeLeft = demoSet.brk / 1000;
+        if (target > prevTarget || (demoMps && v <= target)) brakeLeft = 0;
         prevTarget = target;
+        if (demoMps) pwm = brakeLeft > 0 ? 0 : pwmForSpeed(target, !!g.segs[at].t);
       } else { prevTarget = 0; brakeLeft = 0; }   // 止めたときは惰性
       if (brakeLeft > 0) { v -= Math.min(v / 0.2, 8) * h; brakeLeft -= h; }
-      else { const vTo = TOP * target / 255; v += (vTo - v) / (vTo >= v ? 0.25 : 0.5) * h; }
+      else { const vTo = (demoMps && g.segs[at].t ? TOP_CORNER : TOP) * pwm / 255; v += (vTo - v) / (vTo >= v ? 0.25 : 0.5) * h; }
       if (v < 0 || (!run && v < 0.02)) v = 0;
       s += v * h;
       if (s >= g.total) { s -= g.total; laps++; }
-      shownPwm = target;
+      shownPwm = pwm;
     }
     const pwm = shownPwm;
     const j = segAt(s), sj = g.segs[j];
@@ -1094,7 +1155,7 @@ function startDemo(){
     const gyr = [n() * 3, pitch ? n() * 20 : n() * 3, -sj.t * v / g.rad * 57.3 + n() * 4];
     const mag = [30 * Math.cos(rad(hdg)) + n() * 2, 30 * Math.sin(rad(hdg)) + n() * 2, -40 + n() * 2];
     const f3 = (a, k) => a.map(x => x.toFixed(k)).join('_');
-    out(`BLK:${j},LAP:${laps + 1},NAME:${sj.code},SPD:${pwm},VEL:${v.toFixed(2)},S:${s.toFixed(3)},SIG:${sig.toFixed(3)},G:3.50,HDG:${hdg.toFixed(1)},ACC:${f3(acc, 2)},GYR:${f3(gyr, 1)},MAG:${f3(mag, 1)}`);
+    out(`BLK:${j},LAP:${laps + 1},NAME:${sj.code},SPD:${pwm},${demoMps ? `TGT:${prevTarget.toFixed(2)},` : ''}VEL:${v.toFixed(2)},S:${s.toFixed(3)},SIG:${sig.toFixed(3)},G:${TOP.toFixed(2)},HDG:${hdg.toFixed(1)},ACC:${f3(acc, 2)},GYR:${f3(gyr, 1)},MAG:${f3(mag, 1)}`);
   };
   timer = setInterval(step, 100);
   setMode('blk');
@@ -1269,37 +1330,83 @@ $('bStopClr').onclick = () => sendStop(-1);
 stopUi();
 // ---- 速さを変える（本物の車にもデモにも、同じコマンドを送る）----
 //   スタート時の速さ（ST:）、ブロックの種類ごとの速さ（SPD:）、遅い所の何 m 手前から下げるか（PRE:）、ブレーキの時間（BRK:）
+//   車のプログラムは 2 種類: PWM（0〜255）で決めるもの と、m/s で決めるもの（〜_hayasa.ino）。
+//   車が送る [SPD] の行の UNIT=MPS（または BLK: の行の TGT:）で見分けて、つまみの単位を切りかえる
+const MPS_MIN = 0.8, MPS_MAX = 9.0;       // m/s の車が受け取る範囲
 const SPD_ROWS = [
-  ['ST', 'スタート時', 255, 5],
-  ['S', '直線', 255, 5], ['L', '左カーブ', 255, 5], ['R', '右カーブ', 255, 5],
-  ['W', 'スロープ上り', 255, 5], ['V', 'スロープ下り', 255, 5],
-  ['A', '立体交差 上り', 255, 5], ['O', '立体交差 橋', 255, 5], ['D', '立体交差 下り', 255, 5],
-  ['PRE', '手前で減速 m', 1.5, 0.05], ['BRK', 'ブレーキ ms', 500, 10],
+  ['ST', 'スタート時'],
+  ['S', '直線'], ['L', '左カーブ'], ['R', '右カーブ'],
+  ['W', 'スロープ上り'], ['V', 'スロープ下り'],
+  ['A', '立体交差 上り'], ['O', '立体交差 橋'], ['D', '立体交差 下り'],
+  ['PRE', '手前で減速 m'], ['BRK', 'ブレーキ ms'],
 ];
-const spdFmt = (k, x) => k === 'PRE' ? (+x).toFixed(2) : (k === 'ST' && +x <= 0 ? 'なし' : String(Math.round(+x)));
-$('spdRows').innerHTML = SPD_ROWS.map(([k, label, max, step]) => {
+let unit = 'pwm', unitKnown = false;      // unitKnown: つないだ車の単位が分かったか（分かるまで、つまみは使えない）
+let spdOk = false, infoTries = 0;         // 車の値（[SPD] の行）が来たか・来ないので聞きなおした回数
+const spdRange = k => (k === 'PRE' ? [0, 1.5, 0.05] : k === 'BRK' ? [0, 500, 10]
+  : unit === 'mps' ? [k === 'ST' ? 0.7 : MPS_MIN, 6, 0.1] : [0, 255, 5]);   // m/s の ST は、いちばん左（0.7）が「なし」
+const spdFmt = (k, x) => k === 'PRE' ? (+x).toFixed(2) : k === 'BRK' ? String(Math.round(+x))
+  : k === 'ST' && +x < (unit === 'mps' ? MPS_MIN - 0.01 : 1) ? 'なし' : unit === 'mps' ? (+x).toFixed(1) : String(Math.round(+x));
+$('spdRows').innerHTML = SPD_ROWS.map(([k, label]) => {
   const val = k === 'ST' ? demoSet.start : (k === 'PRE' ? demoSet.pre : (k === 'BRK' ? demoSet.brk : demoSet.type[k]));
+  const [min, max, step] = spdRange(k);
   return `<label class="srow${k === 'PRE' || k === 'S' ? ' gap' : ''}"><span>${label}${k.length === 1 ? `<b>${k}</b>` : ''}</span>` +
-    `<input type="range" min="0" max="${max}" step="${step}" value="${val}" data-k="${k}" aria-label="${label}${k.length === 1 ? `（${k}）` : ''}" disabled><output>${spdFmt(k, val)}</output></label>`;
+    `<input type="range" min="${min}" max="${max}" step="${step}" value="${val}" data-k="${k}" aria-label="${label}${k.length === 1 ? `（${k}）` : ''}" disabled><output>${spdFmt(k, val)}</output></label>`;
 }).join('');
 const spdInput = k => $('spdRows').querySelector(`input[data-k="${k}"]`);
-function setSpd(k, x){ const el = spdInput(k); if (!el) return; el.value = x; el.nextElementSibling.textContent = spdFmt(k, x); }
-function applySpdLine(t){   // [SPD] S=255,L=255,...,D=100 PRE=0.30 BRK=100 ST=0
+function setSpd(k, x){
+  const el = spdInput(k); if (!el) return;
+  if (+x > +el.max) el.max = x;            // PC などで大きい値にしてあるときは、つまみの範囲を広げる
+  el.value = x; spdShow(el, spdFmt(k, x));
+}
+function spdShow(el, txt){   // つまみの右の数字（m/s の車は「m/s」もつける）
+  const o = el.nextElementSibling, k = el.dataset.k;
+  o.textContent = txt;
+  o.classList.toggle('ms', unit === 'mps' && k !== 'PRE' && k !== 'BRK' && /\d/.test(txt));
+}
+function unitTexts(){
+  $('unitTxt').textContent = unit === 'mps' ? 'この車は、速さを m/s で決めます（0.8〜6.0）。PWM は車が自動で決めます。'
+    : '速さは 0〜255（255 がいちばん速い）。';
+  $('slowTxt').textContent = unit === 'mps' ? '車の最高速より速い値にしても、最高速までしか出ません。'
+    : '小さすぎると、動き出せなかったりスロープを登れなかったりします。';
+}
+// つまみの単位を、つないだ車に合わせる
+function setUnit(u){
+  unitKnown = true;
+  if (u !== unit) {
+    unit = u;
+    for (const [k] of SPD_ROWS) {
+      if (k === 'PRE' || k === 'BRK') continue;
+      const el = spdInput(k), [min, max, step] = spdRange(k);
+      el.min = min; el.max = max; el.step = step; el.value = min;
+      spdShow(el, '…');   // 車の値（[SPD] の行）が来るまで
+    }
+  }
+  unitTexts();
+  spdEnable();
+}
+function spdEnable(){
+  const on = !!link && unitKnown;
+  document.querySelectorAll('#spdRows input').forEach(b => { b.disabled = !on || (b.dataset.k === 'ST' && !$('stOld').hidden); });
+}
+unitTexts();
+function applySpdLine(t){   // [SPD] S=255,L=255,...,D=100 PRE=0.30 BRK=100 ST=0 STOP=-1（m/s の車は S=3.00,… UNIT=MPS）
   const body = t.slice(t.indexOf('[SPD]') + 5);
-  for (const m of body.matchAll(/\b([SLRWVAOD])=(\d+)/g)) setSpd(m[1], +m[2]);
+  spdOk = true;
+  setUnit(/\bUNIT=MPS\b/.test(body) ? 'mps' : 'pwm');
+  for (const m of body.matchAll(/\b([SLRWVAOD])=(\d+(?:\.\d+)?)/g)) setSpd(m[1], +m[2]);
   const pre = body.match(/PRE=([\d.]+)/), brk = body.match(/BRK=(\d+)/);
   if (pre) setSpd('PRE', +pre[1]);
   if (brk) setSpd('BRK', +brk[1]);
-  const st = body.match(/\bST=(\d+)/);   // 前のプログラムの車は ST= を送ってこない → つまみを使えなくして知らせる
+  const st = body.match(/\bST=(\d+(?:\.\d+)?)/);   // 前のプログラムの車は ST= を送ってこない → つまみを使えなくして知らせる
   if (st) setSpd('ST', +st[1]);
-  else if (brk) { setSpd('ST', 0); spdInput('ST').nextElementSibling.textContent = '—'; }
-  if (st || brk) { spdInput('ST').disabled = !st || !link; $('stOld').hidden = !!st; }
+  else if (brk) { setSpd('ST', 0); spdShow(spdInput('ST'), '—'); }
+  if (st || brk) { $('stOld').hidden = !!st; spdEnable(); }
 }
-$('spdRows').addEventListener('input', e => { const el = e.target; if (el.dataset.k) el.nextElementSibling.textContent = spdFmt(el.dataset.k, el.value); });
+$('spdRows').addEventListener('input', e => { const el = e.target; if (el.dataset.k) spdShow(el, spdFmt(el.dataset.k, el.value)); });
 $('spdRows').addEventListener('change', e => {   // 指をはなしたときだけ送る（本物の車は送るたびに設定を保存するため）
   const el = e.target, k = el.dataset.k;
   if (!k || !link) return;
-  const c = k === 'ST' ? `ST:${Math.round(+el.value)}` : k === 'PRE' ? `PRE:${spdFmt(k, el.value)}` : (k === 'BRK' ? `BRK:${spdFmt(k, el.value)}` : `SPD:${k}=${spdFmt(k, el.value)}`);
+  const c = k === 'ST' ? `ST:${spdFmt(k, el.value) === 'なし' ? 0 : spdFmt(k, el.value)}` : k === 'PRE' ? `PRE:${spdFmt(k, el.value)}` : (k === 'BRK' ? `BRK:${spdFmt(k, el.value)}` : `SPD:${k}=${spdFmt(k, el.value)}`);
   send(c + '\n'); log('> ' + c);
 });
 $('spdDef').onclick = () => { if (link) { send('SPDDEF\n'); log('> SPDDEF'); } };
@@ -1695,7 +1802,7 @@ bRefresh();
 // ===================== 記録（PC の run_log と同じ列 + 速さなど） =====================
 let recording = false;
 const rec = [];
-const HEAD = ['Timestamp', 'Lap', 'BlockID', 'BlockName', 'Confidence(%)', 'MotorSpeed', 'ACC_X', 'ACC_Y', 'ACC_Z', 'GYR_X', 'GYR_Y', 'GYR_Z', 'MAG_X', 'MAG_Y', 'MAG_Z', 'S(m)', 'VEL(m/s)', 'SIG(m)', 'HDG(deg)'];
+const HEAD = ['Timestamp', 'Lap', 'BlockID', 'BlockName', 'Confidence(%)', 'MotorSpeed', 'ACC_X', 'ACC_Y', 'ACC_Z', 'GYR_X', 'GYR_Y', 'GYR_Z', 'MAG_X', 'MAG_Y', 'MAG_Z', 'S(m)', 'VEL(m/s)', 'SIG(m)', 'HDG(deg)', 'TGT(m/s)'];
 const p2 = x => String(x).padStart(2, '0');
 function stamp(t, ms){ return `${t.getFullYear()}-${p2(t.getMonth() + 1)}-${p2(t.getDate())} ${p2(t.getHours())}:${p2(t.getMinutes())}:${p2(t.getSeconds())}` + (ms ? '.' + String(t.getMilliseconds()).padStart(3, '0') : ''); }
 let recMode = null;   // 記録の中身（'blk' か 'loc'）。列がちがうので、ちがうほうの行は混ぜない
@@ -1712,7 +1819,7 @@ function record(){
   const z = [0, 0, 0];
   const v = x => x === null ? '' : x;
   rec.push([stamp(new Date(), true), v(st.lap), v(st.blk), st.name, st.prb === null ? '' : (st.prb * 100).toFixed(1), v(st.spd),
-    ...(sensLast.ACC || z), ...(sensLast.GYR || z), ...(sensLast.MAG || z), v(st.s), v(st.vel), v(st.sig), v(st.hdg)]);
+    ...(sensLast.ACC || z), ...(sensLast.GYR || z), ...(sensLast.MAG || z), v(st.s), v(st.vel), v(st.sig), v(st.hdg), v(st.tgt)]);
   if (rec.length % 10 === 1) $('recInfo').textContent = `記録 ${rec.length} 行`;
 }
 $('bRec').onclick = () => {
@@ -1919,6 +2026,8 @@ function drawStats(){
   put('vPrb', st.prb === null ? null : st.prb * 100, 0, '%');
   put('vSpd', st.spd, 0);
   put('vVel', st.vel, 2, 'm/s');
+  $('tgtBox').hidden = !unitKnown || unit !== 'mps';
+  put('vTgt', st.tgt, 2, 'm/s');
   put('vHdg', st.hdg, 0, '°');
 }
 
