@@ -15,6 +15,9 @@
     ・M5StampS3 は BLE → 「M5」ボタン（ペアリングはいらない）
     ・つないだら、PC と同じく「MON:1」「CRS?」を送り、マイコンが「CRS:」の行でコースを返す。
       走っている間は「BLK:」の行（位置・速さ・センサー）が来る
+    ・速いM5（m5_localization.ino。PC では monitor.py で見ていたもの）も「M5」ボタンでつなぐ。
+      「CFG:」「CRS:部品の並び」「T:」の行が来たら、画面が速いM5用（コース図・走行の設定・コースを変える）に切り替わる
+    ・iPhone の Safari / Chrome は Bluetooth が使えない（Web Bluetooth が無い）。M5 は Bluefy などのアプリで開けばつながるはず
     ・PC の Chrome / Edge で http://localhost から開いても使える（COM ポートか BLE でつなぐ）
 -->
 <style>
@@ -42,15 +45,22 @@ button:disabled{opacity:.4;cursor:default}
 #note{font-size:13px;color:var(--accent);min-height:1.5em;margin:6px 2px 0}
 canvas{display:block;width:100%}
 #course{aspect-ratio:3/2;background:#151a23;border-radius:8px}
-#stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:8px}
-#stats div{background:#1b212c;border-radius:6px;padding:4px 7px}
-#stats b{display:block;font-size:12px;color:var(--dim);font-weight:600}
-#stats span{font-size:17px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
-#stats span small{font-size:12px;font-weight:600;color:var(--dim)}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:8px}
+.stats div{background:#1b212c;border-radius:6px;padding:4px 7px}
+.stats div.w2{grid-column:span 2}
+.stats b{display:block;font-size:12px;color:var(--dim);font-weight:600}
+.stats span{font-size:17px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.stats span small{font-size:12px;font-weight:600;color:var(--dim)}
 #course-txt{font-size:13px;color:var(--dim);margin:6px 2px 0;overflow-wrap:anywhere}
 form{display:flex;gap:8px;margin-top:8px}
 form input{flex:1;min-height:44px;font-size:16px;border-radius:8px;border:1px solid #4a5568;background:#151a23;padding:0 10px}
+#stopForm label{align-self:center;font-size:13px;font-weight:700;color:var(--dim);white-space:nowrap}
+#stopNo{min-width:0}
+#stopNo:disabled{opacity:.4}
+#stopTxt{font-size:13px}
+#stopTxt.on{color:#ff8a9a;font-weight:700}#stopTxt.warn{color:var(--accent)}
 .quick{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.quick:empty{display:none}
 .quick button{min-height:38px;font-size:14px}
 #prob{height:170px}
 .sens{height:118px;margin-top:6px}
@@ -78,10 +88,26 @@ details>summary::-webkit-details-marker{color:var(--dim)}
 .chk{display:flex;gap:8px;align-items:flex-start;font-size:13px;color:var(--dim);margin-top:8px}
 .chk input{width:20px;height:20px;margin:1px 0 0;flex:none;accent-color:var(--accent)}
 #bPat{font:12px/1.4 ui-monospace,Consolas,monospace;color:#ffd75a;background:#151a23;border-radius:6px;padding:6px 8px;margin:8px 0 0;overflow-wrap:anywhere;min-height:2.4em}
+/* 速いM5（位置推定）のときだけ出すもの / ブロックの車のときだけ出すもの */
+body[data-mode="loc"] .blkOnly{display:none}
+body:not([data-mode="loc"]) .locOnly{display:none}
+.lgraph{height:150px}
+.legend{display:flex;flex-wrap:wrap;gap:2px 12px;font-size:12px;color:var(--dim);margin:6px 2px 0}
+.legend span{white-space:nowrap}
+.legend i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:4px;vertical-align:-1px}
+#locInfo,#locCourseTxt{font-size:13px;margin:6px 2px 0;overflow-wrap:anywhere}
+#locCourseTxt{color:var(--dim)}
+.grp{font-size:13px;font-weight:800;margin:10px 2px 0}
+.quick button[aria-pressed="true"]{background:#1f6b48;border-color:#2c8f61}
+#locCrs{width:100%;min-height:44px;font:15px ui-monospace,Consolas,monospace;border-radius:8px;border:1px solid #4a5568;background:#151a23;padding:0 10px;margin-top:4px}
+#locPrev{aspect-ratio:5/2;background:#151a23;border-radius:8px;margin-top:8px}
+#locCrsInfo{font-size:13px;margin:6px 2px 0;min-height:2.9em;overflow-wrap:anywhere}
+#locCrsInfo.ok{color:var(--ok)}#locCrsInfo.warn{color:var(--accent)}
+#locSetSt{font-size:12px;color:var(--dim);margin:8px 2px 0}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
-<body>
+<body data-mode="blk">
 <header>
   <h1>ミニ四駆AI モニター</h1>
   <span id="chip">つないでいません</span>
@@ -96,12 +122,12 @@ details>summary::-webkit-details-marker{color:var(--dim)}
         <button id="bDemo">デモ</button>
         <button id="bClose" disabled>切る</button>
       </div>
-      <label class="demoSel">デモのコース<select id="demoCourse"></select></label>
+      <label class="demoSel">デモ<select id="demoCourse"></select></label>
       <p id="note"></p>
     </section>
     <section>
       <canvas id="course"></canvas>
-      <div id="stats">
+      <div id="stats" class="stats blkOnly">
         <div><b>ブロック</b><span id="vBlk">-</span></div>
         <div><b>周</b><span id="vLap">-</span></div>
         <div><b>位置</b><span id="vS">-</span></div>
@@ -111,31 +137,82 @@ details>summary::-webkit-details-marker{color:var(--dim)}
         <div><b>速さ</b><span id="vVel">-</span></div>
         <div><b>方位</b><span id="vHdg">-</span></div>
       </div>
-      <p id="course-txt">コース: マイコンから受け取るのを待っています</p>
+      <div id="lstats" class="stats locOnly">
+        <div><b>状態</b><span id="lRun">-</span></div>
+        <div><b>周</b><span id="lLap">-</span></div>
+        <div><b>レーン</b><span id="lLane">-</span></div>
+        <div><b>速さ</b><span id="lV">-</span></div>
+        <div class="w2"><b>位置（START から）</b><span id="lS">-</span></div>
+        <div class="w2"><b>区間</b><span id="lSec">-</span></div>
+        <div class="w2"><b>PWM（速さの決め方）</b><span id="lPwm">-</span></div>
+        <div><b>旋回角</b><span id="lPsi">-</span></div>
+        <div title="PWM 255 での速さ（走りながら学習した値）"><b>最高速</b><span id="lG">-</span></div>
+      </div>
+      <p id="course-txt" class="blkOnly">コース: マイコンから受け取るのを待っています</p>
+      <p id="locInfo" class="locOnly"></p>
+      <div class="legend locOnly">
+        <span><i style="background:#9a6a24"></i>スロープ</span>
+        <span><i style="background:#2a7a52"></i>ウェーブ</span>
+        <span><i style="background:#566070"></i>レーンチェンジ</span>
+        <span><i style="background:#a06cd5"></i>立体交差</span>
+        <span>点線: <b style="color:#5aa9ff">内側</b>・<b style="color:#2fd3a0">中央</b>・<b style="color:#ff6b6b">外側</b>レーンから始まる周</span>
+        <span>◆ 減速を始める所　◇ 全開に戻す所</span>
+      </div>
+      <p id="locCourseTxt" class="locOnly">コース: M5 から受け取るのを待っています</p>
     </section>
     <section>
       <div class="row">
         <button id="bStart" disabled>スタート / 一時停止</button>
         <button id="bStop" disabled>止める</button>
       </div>
-      <form id="cmdForm">
-        <input id="cmd" placeholder="コマンド（例 SPD:W=100）" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="send">
-        <button id="bSend" disabled>送る</button>
+      <form id="stopForm" class="blkOnly">
+        <label for="stopNo">止まるブロック</label>
+        <input id="stopNo" inputmode="numeric" placeholder="番号（例 4）" autocomplete="off" enterkeyhint="send" disabled>
+        <button id="bStopSet" disabled>決める</button>
+        <button id="bStopClr" type="button" disabled>なし</button>
       </form>
+      <p id="stopTxt" class="hint blkOnly"></p>
       <div class="quick" id="quick"></div>
     </section>
-    <section>
+    <section class="locOnly">
+      <details id="locSetBox">
+        <summary>走行の設定（速いM5）</summary>
+        <p class="hint">つまみを動かして指をはなすと「set キー 値」を送ります。M5 は、止まっているときにフラッシュに保存します（電源を切っても残る）。PC の monitor.py の「走行の設定」と同じものです。</p>
+        <div id="locSet"></div>
+        <p id="locSetSt">M5 の設定: まだ届いていません（つなぐと読みます）</p>
+        <div class="row" style="margin-top:8px">
+          <button id="locSetDef" type="button" disabled>設定を初期値に戻す</button>
+          <button id="locSetRead" type="button" disabled>車の値を読む</button>
+        </div>
+      </details>
+    </section>
+    <section class="locOnly">
+      <details id="locCrsBox">
+        <summary>コースを変える（速いM5）</summary>
+        <p class="hint">部品を、スタートから走る順に並べます。S 直線（S0.5 のように半端も書ける）、L 左カーブ 45°、R 右カーブ 45°、SL スロープ（上り＋下り）、W ウェーブ、LC レーンチェンジ（立体交差）。カーブは 1 周で 360°（L が R より 8 個多い）。M5 に送ると、M5 は止まって新しいコースを保存します。</p>
+        <input id="locCrs" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="コースの部品の並び" placeholder="例 S0.94 SL L4 W LC L4 S1.06">
+        <div class="bgrid three" id="locAdd"></div>
+        <div class="bgrid edit three" id="locEd"></div>
+        <canvas id="locPrev"></canvas>
+        <p id="locCrsInfo"></p>
+        <div class="row" style="margin-top:8px">
+          <button id="locCrsSend" type="button" disabled>M5 に送る</button>
+        </div>
+      </details>
+    </section>
+    <section class="blkOnly">
       <details id="speedBox">
         <summary>速さを変える</summary>
-        <p class="hint">つまみを動かして指をはなすと、つないでいる車（デモも）に SPD: などのコマンドを送ります。速さは 0〜255（255 がいちばん速い）。</p>
+        <p class="hint">つまみを動かして指をはなすと、つないでいる車（デモも）に SPD: などのコマンドを送ります。速さは 0〜255（255 がいちばん速い）。<br>「スタート時」は、スタートしてから最初のカーブに入るまで（途中のスロープも）の速さです。「なし」なら、下の種類ごとの速さのまま走ります。小さすぎると、動き出せなかったりスロープを登れなかったりします。</p>
         <div id="spdRows"></div>
+        <p id="stOld" class="hint" hidden>この車に入っているプログラムは、まだ「スタート時」に対応していません。新しいプログラムを書き込むと使えます。</p>
         <div class="row" style="margin-top:8px">
           <button id="spdDef" type="button" disabled>初期値に戻す</button>
           <button id="spdRead" type="button" disabled>車の値を読む</button>
         </div>
       </details>
     </section>
-    <section>
+    <section class="blkOnly">
       <details id="builder">
         <summary>コースを作る</summary>
         <canvas id="bCanvas"></canvas>
@@ -146,17 +223,24 @@ details>summary::-webkit-details-marker{color:var(--dim)}
         <p id="bPat"></p>
         <div class="row" style="margin-top:8px">
           <button id="bRun" disabled>デモで走らせる</button>
-          <button id="bToCmd" disabled>コマンド欄に入れる</button>
+          <button id="bToCar" type="button" disabled>車に送る</button>
         </div>
+        <p class="hint">「車に送る」は、車につないでいるときに使えます。車は止まって、新しいコースを保存します。</p>
       </details>
     </section>
   </div>
   <div style="display:grid;gap:10px">
-    <section>
+    <section class="locOnly">
+      <h2>速さ（<b style="color:#5aa9ff">青 m/s</b>）と PWM（<b style="color:#ffb02e">オレンジ</b>）・この 10 秒</h2>
+      <canvas class="lgraph" id="lgV"></canvas>
+      <h2 style="margin-top:10px">旋回の速さ（<b style="color:#ff6b6b">赤 rad/s</b>）とピッチ（<b style="color:#2fd3a0">緑 °</b>）</h2>
+      <canvas class="lgraph" id="lgW"></canvas>
+    </section>
+    <section class="blkOnly">
       <h2 id="probTitle">ブロックにいる確率</h2>
       <canvas id="prob"></canvas>
     </section>
-    <section>
+    <section class="blkOnly">
       <h2>センサー（赤 X・緑 Y・青 Z）</h2>
       <canvas class="sens" id="sACC"></canvas>
       <canvas class="sens" id="sGYR"></canvas>
@@ -188,7 +272,8 @@ function parseCourse(line){
   const pattern = parts[0].trim();
   const codes = [...pattern.toUpperCase()].filter(c => !' \t\r\n,'.includes(c));
   return {pattern, codes, slen: parseFloat(kv.SLEN) || 0.539, rad: parseFloat(kv.RAD) || 0.5455,
-          lap: parseInt(kv.LAP, 10) || codes.length};
+          lap: parseInt(kv.LAP, 10) || codes.length,
+          stop: /^-?\d+$/.test(kv.STOP || '') ? +kv.STOP : null};   // 止まるブロック（-1 = なし）。前のプログラムの車は送ってこない → null
 }
 
 function buildGeom(info){
@@ -289,6 +374,177 @@ const sens = {ACC: [[], [], []], GYR: [[], [], []], MAG: [[], [], []]};
 const sensLast = {ACC: null, GYR: null, MAG: null};
 let dirty = true;
 
+// ===================== 速いM5（m5_localization.ino: 自己位置推定で速さを決める版） =====================
+//   M5 から来る行（PC の monitor.py が受け取るものと同じ）
+//     CRS:S0.94 SL L4 W LC L4 S1.06       コース（部品の並び）
+//     CFG:1,MX:255,SP:20,BF:5.00,...      走行の設定
+//     T:123,C:0,S:1.234,LN:2,L0:2,...     位置・速さなど（25 回/秒）
+//   これが来たら、画面を速いM5用に切り替える（mode = 'loc'）
+let mode = 'blk';   // 'blk' = ブロックの車（Nano・Pico W・M5）、'loc' = 速いM5
+const LOC = {RW: [0.483, 0.598, 0.713], RO: 0.0525, PC: 0.539, BF: 0.375, BT: 1.25, LW: 0.115};   // m5_localization.ino と同じ寸法 [m]
+const LOC_RC = LOC.RW[1] - LOC.RO;             // 中央レーンのカーブでのマシン中心の半径
+const LOC_SL = 2 * LOC.PC, LOC_LCL = 3 * LOC.PC;   // スロープ・レーンチェンジの長さ
+const LOC_DEFAULT = 'S0.94 SL L4 W LC L4 S1.06';   // M5 の最初のコース
+const LOC_CFG_DEF = {MX: 255, SP: 20, BF: 5.0, AL: 1, AS: 2.0, LP: 140, LF: 1.6, LZ: 20};
+const LOC_FIELDS = ['T', 'C', 'S', 'LN', 'L0', 'SEG', 'V', 'G', 'PSI', 'W', 'GZ', 'P', 'PWM', 'Z', 'RUN', 'BF', 'AV'];   // monitor.py のログと同じ列
+const LANE_NAME = ['内側', '中央', '外側'];
+const LANE_INK = ['#5aa9ff', '#2fd3a0', '#ff6b6b'];
+const ZONE_NAME = ['全開', 'スロープ手前', 'スロープ', '立体交差', '立体交差手前'];
+const ZONE_INK = ['#ff3250', '#ffb02e', '#e67e22', '#a06cd5', '#c99be6'];
+const loc = {g: null, d: null, cfg: null, cfgOk: false, cfgAt: null, hist: [], trail: [], car: null, learned: [], startLane: null, lastRun: null, sent: null};
+const smooth01 = u => { u = Math.max(0, Math.min(1, u)); return u * u * (3 - 2 * u); };
+const locOff = l => (1 - l) * LOC.LW;           // レーン l の、中央レーンから左へのずれ [m]（内側が左）
+const fmtAmt = a => a.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
+
+// 「S0.94 SL L4 …」を読む（m5_localization.ino の parseCourse と同じ決まり）。err が null ならそのまま M5 に送れる
+//   err === 'turn'（カーブの合計が 360° でない）のときも、途中の形を描けるように pieces は作る
+function locParse(src){
+  const CODE = ['S', 'L', 'R', 'SL', 'W', 'LC'];
+  const r = {text: '', pieces: [], dir: 1, turn: 0, nLc: 0, nSlope: 0, err: null};
+  const toks = String(src).toUpperCase().split(/[\s,]+/).filter(Boolean);
+  if (!toks.length) { r.err = 'empty'; return r; }
+  const items = [];
+  for (const tok of toks) {
+    if (tok.length > 23) { r.err = 'bad number'; return r; }
+    let c, cl = 1;
+    if (tok.startsWith('SL')) { c = 3; cl = 2; }
+    else if (tok.startsWith('LC')) { c = 5; cl = 2; }
+    else c = {S: 0, L: 1, R: 2, W: 4}[tok[0]];
+    if (c === undefined) { r.err = 'unknown piece'; return r; }
+    let a = 1;
+    if (tok.length > cl) {
+      const t = tok.slice(cl);
+      if (!/^[+-]?(\d+\.?\d*|\.\d+)$/.test(t)) { r.err = 'bad number'; return r; }
+      a = parseFloat(t);
+    }
+    if (c === 0 || c === 4) { if (!(a > 0 && a <= 20)) { r.err = 'bad count'; return r; } }
+    else if (a !== Math.floor(a) || a < 1 || a > 8) { r.err = 'bad count'; return r; }
+    if (items.length >= 64) { r.err = 'too many pieces'; return r; }
+    items.push([c, a]);
+  }
+  r.text = items.map(([c, a]) => CODE[c] + (a !== 1 ? fmtAmt(a) : '')).join(' ');
+  let nPieces = 0;
+  for (const [c, a] of items) {
+    if (c === 1) r.turn += a;
+    if (c === 2) r.turn -= a;
+    nPieces += (c === 0 || c === 4) ? 1 : a;
+    if (c === 3) r.nSlope += a;
+    if (c === 5) r.nLc += a;
+  }
+  r.dir = r.turn >= 0 ? 1 : -1;   // 右回りのコースは、左右を入れ替えて左回りとして計算する（M5 と同じ）
+  for (const [c, a] of items) {
+    if (c === 0) r.pieces.push({k: 'S', a});
+    else if (c === 4) r.pieces.push({k: 'W', a});
+    else if (c === 1) r.pieces.push({k: 'C', sign: r.dir, a});
+    else if (c === 2) r.pieces.push({k: 'C', sign: -r.dir, a});
+    else for (let j = 0; j < a; j++) r.pieces.push({k: c === 3 ? 'SL' : 'LC', a: 1});
+  }
+  if (r.text.length > 120) r.err = 'too long';
+  else if (r.turn !== 8 && r.turn !== -8) r.err = 'turn';
+  else if (nPieces > 64 || r.nLc > 6 || r.nSlope > 8) r.err = 'too many pieces';
+  return r;
+}
+
+// 部品の並び → 地図。基準線（中央レーン）を、START から右向きに置いてたどる（画面の座標: y が下向き。左カーブで向きが減る）
+function locGeom(sp){
+  const P = [];
+  let x = 0, y = 0, th = 0, no = 0, prevSign = 0;
+  for (const p of sp.pieces) {
+    const q = {k: p.k, sign: p.sign || 0, x, y, th, len: 0, ang: 0, no: 0};
+    if (p.k === 'C') {
+      q.ang = p.a * Math.PI / 4;
+      if (prevSign !== p.sign) no++;   // 同じ向きのカーブが続く所は 1 つのコーナー
+      q.no = no; prevSign = p.sign;
+      q.cx = x + p.sign * LOC_RC * Math.sin(th); q.cy = y - p.sign * LOC_RC * Math.cos(th);
+      th -= p.sign * q.ang;
+      x = q.cx - p.sign * LOC_RC * Math.sin(th); y = q.cy + p.sign * LOC_RC * Math.cos(th);
+    } else {
+      q.len = p.k === 'SL' ? LOC_SL : (p.k === 'LC' ? LOC_LCL : p.a * LOC.PC);
+      prevSign = 0;
+      x += q.len * Math.cos(th); y += q.len * Math.sin(th);
+    }
+    P.push(q);
+  }
+  const g = {P, dir: sp.dir, text: sp.text, nLc: sp.nLc, gap: Math.hypot(x, y), end: [x, y, th]};
+  g.lays = [0, 1, 2].map(l0 => locLayout(g, l0));
+  // 3 つのレーンから始まる周の、マシン中心の道（点線で描く）
+  g.paths = g.lays.map(lay => {
+    const n = Math.max(60, Math.ceil(lay.T / 0.025)), pts = [];
+    for (let k = 0; k <= n; k++) pts.push(locCarPt(g, lay.L0, lay.T * k / n));
+    return pts;
+  });
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  const half = 1.5 * LOC.LW + 0.13;   // コースの幅 + 文字の分
+  P.forEach((q, i) => { for (const f of [0, .25, .5, .75, 1]) for (const o of [-half, half]) {
+    const [px, py] = locPt(g, i, f, o);
+    x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py);
+  } });
+  g.box = {x0, x1, y0, y1};
+  return g;
+}
+
+// 基準線（中央レーン）の、部品 i の f（0〜1）の所の位置と向き
+function locPose(g, i, f){
+  const q = g.P[i];
+  if (q.k === 'C') { const h = q.th - q.sign * q.ang * f; return [q.cx - q.sign * LOC_RC * Math.sin(h), q.cy + q.sign * LOC_RC * Math.cos(h), h]; }
+  return [q.x + f * q.len * Math.cos(q.th), q.y + f * q.len * Math.sin(q.th), q.th];
+}
+// 左へ off [m] ずらした所（画面の座標）。右回りのコースは上下を反転して、本当の向きで描く
+function locPt(g, i, f, off){
+  const [x, y, h] = locPose(g, i, f);
+  const X = x + off * Math.sin(h), Y = y - off * Math.cos(h);
+  return [X, g.dir < 0 ? -Y : Y];
+}
+
+// 開始レーン l0 の周（START → 次の START）の、部品ごとの距離（M5 の Layout と同じ。カーブはレーンで長さがちがう）
+function locLayout(g, l0){
+  const rows = [], slopes = [], lcs = [];
+  let lane = l0, s = 0, seg = 0, prevC = 0;
+  g.P.forEach((q, i) => {
+    let len, out = lane;
+    if (q.k === 'C') {
+      len = (LOC_RC - q.sign * locOff(lane)) * q.ang;
+      if (prevC === 0) seg++; else if (prevC !== q.sign) seg += 2;
+      prevC = q.sign;
+    } else {
+      len = q.len;
+      if (prevC !== 0) seg++;
+      prevC = 0;
+      if (q.k === 'LC') { out = (lane + 1) % 3; lcs.push({s0: s, s1: s + len, b1: s + LOC.BT, bridge: lane === 2}); }
+      if (q.k === 'SL') slopes.push(s);
+    }
+    rows.push({i, s0: s, s1: s + len, a: lane, b: out, k: q.k, seg, bridge: q.k === 'LC' && lane === 2});
+    s += len; lane = out;
+  });
+  return {L0: l0, rows, slopes, lcs, T: s};
+}
+function locRowAt(lay, s){
+  const R = lay.rows;
+  let lo = 0, hi = R.length - 1;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (R[m].s0 <= s) lo = m; else hi = m - 1; }
+  return R[lo];
+}
+// 開始レーン l0 の周の、START から s [m] の所にいる車の位置（画面の座標）
+function locCarPt(g, l0, s){
+  const lay = g.lays[((l0 | 0) % 3 + 3) % 3];
+  s = Math.max(0, Math.min(lay.T, s));
+  const r = locRowAt(lay, s), len = r.s1 - r.s0, u = Math.max(0, Math.min(len, s - r.s0));
+  let off = locOff(r.a);
+  if (r.k === 'LC') {   // 外側レーンは立体交差を渡って内側へ、ほかは 1 つ外のレーンへ移る
+    const w = r.bridge ? smooth01((u - LOC.BF) / (LOC.BT - LOC.BF)) : smooth01((u - LOC.PC) / LOC.PC);
+    off = locOff(r.a) * (1 - w) + locOff(r.b) * w;
+  }
+  return locPt(g, r.i, len > 0 ? u / len : 0, off);
+}
+function locSection(g, lay, s){
+  const r = locRowAt(lay, s), q = g.P[r.i];
+  if (q.k === 'C') return `${q.no}コーナー`;
+  if (q.k === 'SL') return 'スロープ';
+  if (q.k === 'W') return 'ウェーブ';
+  if (q.k === 'LC') { const u = s - r.s0; return r.bridge && u >= LOC.BF && u < LOC.BT ? '立体交差' : 'レーンチェンジ'; }
+  return '直線';
+}
+
 const $ = id => document.getElementById(id);
 const logEl = $('log');
 const logLines = [];
@@ -308,15 +564,24 @@ function applyCourse(line){
   const g = buildGeom(info);
   if (!g) return;
   const changed = !st.info || st.info.pattern !== info.pattern || st.info.slen !== info.slen || st.info.rad !== info.rad || st.info.lap !== info.lap;
+  const oldStop = st.info && st.info.stop !== null ? st.info.stop : -1;
   st.info = info; st.geom = g; courseOk = true;
+  setMode('blk');
   const pat = info.pattern.length > 40 ? info.pattern.slice(0, 38) + '…' : info.pattern;
   $('course-txt').textContent = `コース: ${pat}（${info.codes.length} ブロック / 1 周 ${Math.min(info.lap, info.codes.length)} / 全長 ${g.total.toFixed(2)} m）`;
   $('probTitle').textContent = `${info.codes.length} ブロックにいる確率`;
-  // コースの形に合わせて、コースを描く所の縦横を決める（横長のコースなら低く）
-  const asp = (g.box.x1 - g.box.x0) / Math.max(0.3, g.box.y1 - g.box.y0);
-  cvCourse.style.aspectRatio = String(Math.max(1, Math.min(2.4, asp * 0.95)));
+  fitCourseBox();
   car = null;
   if (changed) log(`コースを受け取りました: ${info.pattern}`);
+  if (crsWait !== null) {   // 「車に送る」の返事
+    if (crsWait === info.pattern) note('車のコースを変えました。車は止まっています。「スタート / 一時停止」で走ります');
+    else note('車がコースを受け付けませんでした（前のコースのままです）。ブロックの数を確かめてください');
+    clearTimeout(crsTimer); crsWait = null;
+  }
+  if (info.stop !== null && info.stop !== oldStop) log(info.stop >= 0 ? `止まるブロック: ${info.stop} の終わり` : '止まるブロック: なし');
+  if (stopWait !== null && info.stop === stopWait) stopWait = null;
+  stopMsg = '';
+  stopUi();
   if (link && !infoAsked) { infoAsked = true; send('INFO\n'); }   // 車の速さの設定を聞く（「速さを変える」をそろえる）
   setChip();
   dirty = true;
@@ -329,6 +594,7 @@ function applyBlk(line){
   st.blk = num('BLK'); st.lap = num('LAP'); st.name = d.NAME || '';
   st.spd = num('SPD'); st.vel = num('VEL'); st.s = num('S'); st.sig = num('SIG'); st.hdg = num('HDG');
   st.prb = num('PRB');
+  setMode('blk');
   for (const k of ['ACC', 'GYR', 'MAG']) {
     if (!d[k]) continue;
     const v = d[k].split('_').map(Number);
@@ -348,7 +614,102 @@ function applyBlk(line){
   dirty = true;
 }
 
+// コースを描く所の縦横を、コースの形に合わせる（横長のコースなら低く）
+function fitCourseBox(){
+  const g = mode === 'loc' ? loc.g : st.geom;
+  if (!g || !g.box) { cvCourse.style.aspectRatio = ''; return; }
+  const asp = (g.box.x1 - g.box.x0) / Math.max(0.3, g.box.y1 - g.box.y0);
+  cvCourse.style.aspectRatio = String(Math.max(1, Math.min(2.4, asp * 0.95)));
+}
+
+// ブロックの車 ↔ 速いM5 の画面の切り替え
+function setMode(m){
+  if (mode === m) return;
+  mode = m;
+  document.body.dataset.mode = m;
+  $('bStart').textContent = m === 'loc' ? 'スタート / ストップ' : 'スタート / 一時停止';
+  renderQuick();
+  car = null; loc.car = null;
+  fitCourseBox();
+  setChip();
+  dirty = true; bDirty = true; locPrevDirty = true;
+}
+
+// ---- 速いM5 の行 ----
+function applyLocT(line){
+  const raw = {}, d = {};
+  for (const p of line.split(',')) {
+    const i = p.indexOf(':');
+    if (i <= 0) continue;
+    const k = p.slice(0, i).trim(), v = p.slice(i + 1).trim();
+    raw[k] = v;
+    if (v !== '' && isFinite(+v)) d[k] = +v;
+  }
+  if (!('S' in d) || !('C' in d)) return;
+  setMode('loc');
+  const prev = loc.d;
+  if (prev && d.T < prev.T - 1000) loc.hist = [];   // 時間が戻った（M5 が起動しなおした）
+  loc.d = d;
+  if (d.BJ >= 0 && 'BF' in d) loc.learned[d.BJ] = d.BF;   // 次のスロープの減速開始位置（学習した値）
+  if (d.C === 0 && 'L0' in d) loc.startLane = d.L0;
+  loc.hist.push(d);
+  while (loc.hist.length > 2 && d.T - loc.hist[0].T > 10000) loc.hist.shift();
+  if (loc.g) {
+    const p = locCarPt(loc.g, d.L0 || 0, d.S), t = loc.trail;
+    if (t.length && Math.hypot(p[0] - t[t.length - 1][0], p[1] - t[t.length - 1][1]) > 0.6) t.length = 0;   // 位置が飛んだ（リセット）
+    t.push(p);
+    if (t.length > 60) t.shift();
+  }
+  const run = d.RUN | 0;
+  if (loc.lastRun !== null && run !== loc.lastRun) log(['M5: 止まりました', 'M5: 自動走行を始めました', 'M5: 手押しテストを始めました（モーターは回しません）'][run] || `M5: RUN=${run}`);
+  loc.lastRun = run;
+  if (recording) recordLoc(raw);
+  dirty = true;
+}
+
+function applyLocCfg(line){
+  const d = {};
+  for (const p of line.split(',')) { const i = p.indexOf(':'); if (i > 0) { const v = p.slice(i + 1).trim(); if (v !== '' && isFinite(+v)) d[p.slice(0, i).trim()] = +v; } }
+  if (!('MX' in d)) return;
+  setMode('loc');
+  const keys = Object.keys(LOC_CFG_DEF);
+  const changed = !loc.cfg || keys.some(k => k in d && Math.abs(loc.cfg[k] - d[k]) > 1e-6);
+  if (loc.cfg && 'BF' in d && Math.abs(loc.cfg.BF - d.BF) > 1e-6) loc.learned = [];   // M5 は BF を変えると学習をやり直す
+  loc.cfg = {...LOC_CFG_DEF, ...(loc.cfg || {}), ...d};
+  loc.cfgOk = true; loc.cfgAt = new Date();
+  syncLocSet();
+  if (changed) log('M5 の設定: ' + keys.map(k => `${k}=${locSetFmt(k, loc.cfg[k])}`).join(' '));
+  dirty = true;
+}
+
+function applyLocCourse(text){
+  const sp = locParse(text);
+  if (sp.err && sp.err !== 'turn') { log('コースが読めません: ' + text.slice(0, 80)); return; }
+  setMode('loc');
+  const changed = !loc.g || loc.g.text !== sp.text;
+  loc.g = locGeom(sp); courseOk = true;
+  if (changed) { loc.trail = []; loc.learned = []; loc.car = null; log(`コースを受け取りました（速いM5）: ${sp.text}`); }
+  if (loc.sent !== null) {   // 「M5 に送る」の返事
+    if (loc.sent === sp.text) note('M5 のコースを変えました。M5 は止まっています。「スタート / ストップ」で走ります');
+    else { note('M5 がコースを受け付けませんでした（前のコースのままです）。部品の並びを確かめてください'); log('M5 がコースを受け付けませんでした'); }
+    loc.sent = null;
+  }
+  if (!locEdDirty) { $('locCrs').value = sp.text; locCrsRefresh(); }
+  const Ts = loc.g.lays.map(l => l.T);
+  $('locCourseTxt').textContent = `コース（速いM5）: ${sp.text}（1 周 ${Math.min(...Ts).toFixed(2)}〜${Math.max(...Ts).toFixed(2)} m。走るレーンで少しちがう）`;
+  fitCourseBox();
+  setChip();
+  dirty = true;
+}
+
 function handleLine(line){
+  const tl = line.trim();
+  if (/^T:\d+,C:-?\d+,S:/.test(tl)) { try { applyLocT(tl); } catch (e) { /* 壊れた行は読み飛ばす */ } return; }
+  if (tl.startsWith('CFG:')) { try { applyLocCfg(tl); } catch (e) {} return; }
+  if (tl.startsWith('CRS:') && !tl.includes('|')) {   // 速いM5 のコース（部品の並び）。ブロックの車は「CRS:並び|SLEN:…」
+    const sp = locParse(tl.slice(4));
+    if (!sp.err || sp.err === 'turn') { applyLocCourse(tl.slice(4).trim()); return; }
+  }
   let k = line.indexOf('CRS:');
   if (k >= 0 && line.indexOf('BLK:') < 0) { try { applyCourse(line.slice(k)); } catch (e) { log('コースが読めません: ' + line.slice(0, 80)); } return; }
   k = line.indexOf('BLK:');
@@ -359,16 +720,25 @@ function handleLine(line){
   if (t && !/[\u0000-\u0008\u000e-\u001f�]/.test(t)) log(t);
 }
 
-let rxText = '';
+let rxText = '', mtuWarned = false;
 function feed(text){
   rxText += text;
   let i;
   while ((i = rxText.indexOf('\n')) >= 0) { handleLine(rxText.slice(0, i).replace(/\r$/, '')); rxText = rxText.slice(i + 1); }
+  // BLE で改行が来ない = M5 の 1 回分（1 行）が途中で切れている（スマホが一度に受け取れる量が小さい）
+  if (!mtuWarned && link && link.kind === 'BLE' && rxText.length > 600) {
+    mtuWarned = true;
+    note('M5 からのデータが途中で切れています。スマホの Chrome を新しくしてください（古い Chrome・Android は、一度に受け取れる量が小さいため）');
+    log('データが途中で切れています（BLE で一度に受け取れる量が小さい）');
+  }
   if (rxText.length > 8192) rxText = rxText.slice(-2048);
 }
 
 // ===================== つなぐ =====================
 const enc = new TextEncoder();
+const IS_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+let stopWait = null, stopMsg = '', stopTimer = null;   // 止まるブロック: 返事を待っている番号・しばらく出す知らせ
+let crsWait = null, crsTimer = null;   // 「車に送る」で送ったコース: 返事を待っている並び
 let link = null, courseOk = false, askTimer = null, writeQ = Promise.resolve(), infoAsked = false;
 
 function send(text){
@@ -381,24 +751,37 @@ function send(text){
 function setChip(){
   const c = $('chip');
   if (!link) { c.className = ''; c.textContent = 'つないでいません'; return; }
+  const kind = mode === 'loc' ? `${link.kind}・速いM5` : link.kind;
   c.className = courseOk ? 'on' : 'wait';
-  c.textContent = courseOk ? `つながっています（${link.kind}）` : `つながりました（${link.kind}）・コース待ち`;
+  c.textContent = courseOk ? `つながっています（${kind}）` : `つながりました（${kind}）・コース待ち`;
 }
 
 function setButtons(){
   const on = !!link;
   for (const id of ['bSerial', 'bBle', 'bDemo']) $(id).disabled = on;
-  for (const id of ['bClose', 'bStart', 'bStop', 'bSend']) $(id).disabled = !on;
-  document.querySelectorAll('#quick button, #spdRows input, #spdDef, #spdRead').forEach(b => b.disabled = !on);
+  for (const id of ['bClose', 'bStart', 'bStop']) $(id).disabled = !on;
+  document.querySelectorAll('#quick button, #spdRows input, #spdDef, #spdRead, #locSet input, #locSetDef, #locSetRead').forEach(b => b.disabled = !on);
   $('demoCourse').disabled = on && link.kind !== 'デモ';   // 本物の車につないでいるときは使わない（車には MAP: を送る）
   bButtons();
+  locCrsButtons();
+  stopUi();
 }
 
 function onConnected(l){
-  link = l; courseOk = false; rxText = ''; infoAsked = false;
+  link = l; courseOk = false; rxText = ''; infoAsked = false; mtuWarned = false;
+  stopWait = null; stopMsg = '';
+  clearTimeout(crsTimer); crsWait = null;
+  loc.cfgOk = false; loc.d = null; loc.hist = []; loc.trail = []; loc.car = null; loc.lastRun = null; loc.sent = null;
+  if (l.kind === 'Bluetooth') setMode('blk');   // Nano・Pico W はブロックの車
   setChip(); setButtons(); note('');
   log(`つながりました（${l.kind}）`);
-  const ask = () => { if (link && !courseOk) send('MON:1\nCRS?\n'); };
+  // コースを聞く。M5 はどちらのプログラムか分からないので、両方の聞き方を送る（知らないコマンドは、どちらも何もしない）
+  //   ブロックの車: MON:1 と CRS?　速いM5: getcrs と getcfg（つないだ直後に M5 が送る CFG・CRS は、受け取る準備の前で届かないことがある）
+  const ask = () => {
+    if (!link) return;
+    if (!courseOk) send((link.loc ? '' : 'MON:1\nCRS?\n') + (link.loc || link.kind === 'BLE' ? 'getcrs\ngetcfg\n' : ''));
+    else if (mode === 'loc' && !loc.cfgOk) send('getcfg\n');
+  };
   ask();
   askTimer = setInterval(ask, 2000);
   keepAwake(true);
@@ -409,13 +792,18 @@ function onDisconnected(){
   const kind = link.kind;
   link = null;
   clearInterval(askTimer);
+  if (crsWait !== null) { clearTimeout(crsTimer); crsWait = null; note('コースの返事が来る前に切れました。つなぎなおして、コースを確かめてください'); }
   setChip(); setButtons();
   log(`切れました（${kind}）`);
   keepAwake(false);
 }
 
 async function connectSerial(){
-  if (!('serial' in navigator)) { note('この Chrome では Bluetooth クラシックが使えません。Android の Chrome（137 以降）で、https か localhost のページとして開いてください。'); return; }
+  if (!('serial' in navigator)) {
+    note(IS_IOS ? 'iPhone では Nano・Pico W（Bluetooth クラシック）にはつなげません。Android のスマホか PC を使ってください。'
+                : 'この Chrome では Bluetooth クラシックが使えません。Android の Chrome（137 以降）で、https か localhost のページとして開いてください。');
+    return;
+  }
   let port;
   try { port = await navigator.serial.requestPort(); } catch (e) { note('つなぐ相手が選ばれませんでした（HC-06 や Pico_BT は、先に Android の Bluetooth 設定でペアリングしておく）'); return; }
   note('つないでいます…');
@@ -449,7 +837,11 @@ const NUS_RX = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';   // スマホ → M5
 const NUS_TX = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';   // M5 → スマホ
 
 async function connectBle(){
-  if (!navigator.bluetooth) { note('この Chrome では BLE が使えません。Android の Chrome で、https か localhost のページとして開いてください。'); return; }
+  if (!navigator.bluetooth) {
+    note(IS_IOS ? 'iPhone の Safari・Chrome では Bluetooth が使えません（Apple が入れていないため）。M5 には、「Bluefy」など Bluetooth が使えるブラウザのアプリでこのページを開くと、つながるはずです。'
+                : 'この Chrome では BLE が使えません。Android の Chrome で、https か localhost のページとして開いてください。');
+    return;
+  }
   let dev;
   try { dev = await navigator.bluetooth.requestDevice({filters: [{namePrefix: 'M5Stamp'}], optionalServices: [NUS]}); }
   catch (e) { note('つなぐ相手が選ばれませんでした（M5 の電源が入っているか、ほかでつないでいないかを確かめてください）'); return; }
@@ -463,8 +855,9 @@ async function connectBle(){
     tx.addEventListener('characteristicvaluechanged', e => feed(dec.decode(e.target.value, {stream: true})));
     await tx.startNotifications();
     let closing = false;
+    const put20 = rx.writeValueWithResponse ? b => rx.writeValueWithResponse(b) : b => rx.writeValue(b);   // 古いブラウザ（iPhone のアプリなど）は writeValue だけ
     const l = {kind: 'BLE',
-      write: async t => { const b = enc.encode(t); for (let i = 0; i < b.length; i += 20) await rx.writeValueWithResponse(b.slice(i, i + 20)); },
+      write: async t => { const b = enc.encode(t); for (let i = 0; i < b.length; i += 20) await put20(b.slice(i, i + 20)); },
       close: async () => { closing = true; try { dev.gatt.disconnect(); } catch (e) {} onDisconnected(); }};
     dev.addEventListener('gattserverdisconnected', () => { if (link === l) { if (!closing) note('BLE が切れました'); onDisconnected(); } });
     onConnected(l);
@@ -487,33 +880,45 @@ async function disconnect(){
 const DEMO_COURSES = [
   ['今のコース（ジャパンカップJr.）', 'SWVLLLLSSSSLLLLS,SWVLLLLSSSSLLLLS,SWVLLLLSAODLLLLS'],
 ];
-$('demoCourse').innerHTML = DEMO_COURSES.map(([name], i) => `<option value="${i}">${name}</option>`).join('');
-let customCourse = null;   // 「コースを作る」で作ったコース（または MAP: で打ったコース）
+// 「デモ」で選べるもの: ブロックの車（Nano・Pico W・M5）のコース、と 速いM5
+$('demoCourse').innerHTML = '<optgroup label="ブロックの車（Nano・Pico W・M5）" id="ogBlk">' +
+  DEMO_COURSES.map(([name], i) => `<option value="${i}">${name}</option>`).join('') + '</optgroup>' +
+  '<optgroup label="速いM5（m5_localization）"><option value="loc">速いM5（コースは「コースを変える」で）</option></optgroup>';
+let customCourse = null;   // 「コースを作る」で作ったコース
 function setCustom(p){
   customCourse = p;
   if (!$('demoCourse').querySelector('option[value="c"]')) {
     const o = document.createElement('option');
     o.value = 'c'; o.textContent = '作ったコース';
-    $('demoCourse').appendChild(o);
+    $('ogBlk').appendChild(o);
   }
 }
 const selPattern = () => {
   const v = $('demoCourse').value;
   return v === 'c' && customCourse ? customCourse : (DEMO_COURSES[+v] || DEMO_COURSES[0])[1];
 };
-$('demoCourse').addEventListener('change', () => {
-  if (!link || link.kind !== 'デモ') return;   // つないでいないときは、次にデモを始めるときのコースになる
+const startAnyDemo = () => ($('demoCourse').value === 'loc' ? startLocDemo() : startDemo());
+$('demoCourse').addEventListener('change', async () => {
+  if (!link || link.kind !== 'デモ') return;   // つないでいないときは、次にデモを始めるときのものになる
+  if (($('demoCourse').value === 'loc') !== !!link.loc) {   // ブロックの車 ↔ 速いM5 を変えた → デモを始めなおす
+    const l = link;
+    try { await l.close(); } catch (e) {}
+    onDisconnected();
+    startAnyDemo();
+    return;
+  }
+  if (link.loc) return;
   const c = 'MAP:' + selPattern();
   send(c + '\n'); log('> ' + c);
 });
 
-// デモの車の速さの設定（本物の車と同じコマンドで変える: SPD: / BSPD: / PRE: / BRK: / SPDDEF / INFO）
+// デモの車の速さの設定（本物の車と同じコマンドで変える: ST: / SPD: / BSPD: / PRE: / BRK: / SPDDEF / INFO）
 //   本物の車はフラッシュに残すので、デモはスマホに残す。初期値は 3 台共通の値
 const SPEED_TYPES = 'SLRWVAOD';
 const DEF_TYPE_SPEED = {S: 255, L: 255, R: 255, W: 100, V: 100, A: 100, O: 100, D: 100};
 const DEF_PRE = 0.30, DEF_BRK = 100, PRE_MAX = 3.0, BRK_MAX = 500;
 const DEMO_SET_KEY = 'mini4wd-demo-speed-v1';
-const demoDefaults = () => ({type: {...DEF_TYPE_SPEED}, pre: DEF_PRE, brk: DEF_BRK});
+const demoDefaults = () => ({type: {...DEF_TYPE_SPEED}, pre: DEF_PRE, brk: DEF_BRK, start: 0});
 let demoSet = demoDefaults();
 try {
   const sv = JSON.parse(localStorage.getItem(DEMO_SET_KEY) || 'null');
@@ -521,6 +926,7 @@ try {
     for (const c of SPEED_TYPES) { const x = +sv.type[c]; if (x >= 0 && x <= 255) demoSet.type[c] = Math.round(x); }
     if (+sv.pre >= 0 && +sv.pre <= PRE_MAX) demoSet.pre = +sv.pre;
     if (+sv.brk >= 0 && +sv.brk <= BRK_MAX) demoSet.brk = Math.round(+sv.brk);
+    if (+sv.start >= 0 && +sv.start <= 255) demoSet.start = Math.round(+sv.start);
   }
 } catch (e) {}
 const saveDemoSet = () => { try { localStorage.setItem(DEMO_SET_KEY, JSON.stringify(demoSet)); } catch (e) {} };
@@ -534,34 +940,60 @@ function startDemo(){
     g = buildGeom(info);
   };
   setPattern(selPattern());
-  const crsLine = () => `CRS:${pattern}|SLEN:0.5390|RAD:0.5455|LAP:${info.lap}|N:${info.codes.length}`;
+  const crsLine = () => `CRS:${pattern}|SLEN:0.5390|RAD:0.5455|LAP:${info.lap}|N:${info.codes.length}|STOP:${stopBlock}`;
   const TOP = 3.5;                 // デモの車の、PWM 255 での速さ [m/s]
   let run = true, s = 0, v = 0, laps = 0, sig = 0.03, timer = null;
+  let fromStart = false;           // 「止める」の後の「スタート」は、スタートの線から走りなおす（スタート時の速さも確かめられる）
   let blockSpeed = [];             // ブロックごとの速度（BSPD:。無い所は種類の速度）
   let prevTarget = 0, brakeLeft = 0, shownPwm = 0;
+  // 止まるブロック（本物の車と同じ決め方）: 番号・止まる所（スタートからの通算 m）・近いので遅くしている・電源を切った
+  let stopBlock = -1, stopTarget = 0, stopSlow = false, stopCut = false;
+  const stopDist = () => {   // 今止めたら、あと何 m 進んで止まるか（ブレーキ → 惰性）
+    let x = v, d = 0;
+    if (demoSet.brk > 0 && x > 1.0) for (let t = 0; t < demoSet.brk; t += 10) { x = Math.max(0, x - Math.min(x / 0.2, 8) * 0.01); d += x * 0.01; }
+    return d + x * 0.5;
+  };
+  const distToStop = () => stopTarget - (laps * g.total + s);
+  const aimStop = () => {    // もう通りすぎた（止まりきれない）番号なら、次にそこへ回ってきたときにする
+    stopSlow = false;
+    if (stopBlock < 0) return;
+    stopTarget = g.segs[stopBlock].start + g.segs[stopBlock].len;
+    while (stopTarget < laps * g.total + s + stopDist()) stopTarget += g.total;
+  };
   const out = t => setTimeout(() => feed(t + '\n'), 30);
   const segAt = x => { let i = 0; while (i < g.segs.length - 1 && x >= g.segs[i].start + g.segs[i].len) i++; return i; };
   // 本物の車と同じ決め方: そのブロックの速度。PRE m 先までに遅いブロックがあれば、先にその速度に下げる
   const speedOfBlock = i => (blockSpeed[i] >= 0 ? blockSpeed[i] : (demoSet.type[g.segs[i].code] ?? demoSet.type.S));
+  // スタート時の速さ（ST:）: スタートしてから最初のコーナーに入るまで（1 周目だけ）。BSPD: のブロックはそちらを使う
+  const runSpeed = (j, i) => (demoSet.start > 0 && laps === 0 && j >= i && !(blockSpeed[j] >= 0)
+    && !g.segs.slice(0, j + 1).some(sg => sg.t) ? demoSet.start : speedOfBlock(j));
   const decideSpeed = (i, x) => {
-    let sp = speedOfBlock(i);
+    let sp = runSpeed(i, i);
     if (demoSet.pre > 0) {
       let d = g.segs[i].start + g.segs[i].len - x;
       for (let k = 1; k < g.segs.length && d < demoSet.pre; k++) {
         const j = (i + k) % g.segs.length;
-        sp = Math.min(sp, speedOfBlock(j));
+        sp = Math.min(sp, runSpeed(j, i));
         d += g.segs[j].len;
       }
     }
+    if (stopBlock >= 0 && distToStop() <= stopDist() + 1.5) stopSlow = true;   // 止まる所が近づいたら遅くする
+    if (stopSlow) sp = Math.min(sp, 100);
     return Math.max(0, Math.min(255, sp));
   };
   const printInfo = () => {   // 本物の車の INFO と同じ形（[SPD] の行で、画面の「速さを変える」もそろう）
     out(`[INFO] blocks=${g.segs.length} lap=${info.lap} course=${g.total.toFixed(2)}m SLEN=0.539 RAD=0.546 TOP=${TOP.toFixed(2)}（デモ）`);
-    out('[SPD] ' + [...SPEED_TYPES].map(c => `${c}=${demoSet.type[c]}`).join(',') + ` PRE=${demoSet.pre.toFixed(2)} BRK=${demoSet.brk}`);
+    out('[SPD] ' + [...SPEED_TYPES].map(c => `${c}=${demoSet.type[c]}`).join(',') + ` PRE=${demoSet.pre.toFixed(2)} BRK=${demoSet.brk} ST=${demoSet.start} STOP=${stopBlock}`);
     out('[BLOCK] ' + g.segs.map((sg, i) => `${i}:${sg.code}:${speedOfBlock(i)}${blockSpeed[i] >= 0 ? '*' : ''}`).join(' '));
   };
   const cmd = c => {
     if (c === 'CRS?') out(crsLine());
+    else if (/^(STOP:)?\s*(-\d*|\d+)$/.test(c)) {   // 4 か STOP:4（-1 でなし）
+      const t = c.replace('STOP:', '').trim(), n = t[0] === '-' ? -1 : +t;
+      if (n >= g.segs.length) out(`[ERR] その番号のブロックはありません（0〜${g.segs.length - 1}。-1 でなし）`);
+      else { stopBlock = n; aimStop(); }
+      out(crsLine());
+    }
     else if (/^SPD:/i.test(c)) {   // SPD:W=150,V=120
       for (const item of c.slice(4).split(',').map(x => x.trim()).filter(Boolean)) {
         const m = item.match(/^([A-Za-z])=(\d+)$/);
@@ -584,6 +1016,12 @@ function startDemo(){
     }
     else if (/^PRE:/i.test(c)) { const val = parseFloat(c.slice(4)); if (val >= 0 && val <= PRE_MAX) demoSet.pre = val; saveDemoSet(); printInfo(); }
     else if (/^BRK:/i.test(c)) { const val = parseInt(c.slice(4), 10); if (val >= 0 && val <= BRK_MAX) demoSet.brk = val; saveDemoSet(); printInfo(); }
+    else if (/^ST:/i.test(c)) {
+      const m = c.slice(3).trim().match(/^\d+$/), val = m ? +m[0] : -1;
+      if (val >= 0 && val <= 255) demoSet.start = val;
+      else out('[ERR] ST:速度 の形で（0〜255、0 でなし）');
+      saveDemoSet(); printInfo();
+    }
     else if (/^SPDDEF$/i.test(c)) { demoSet = demoDefaults(); blockSpeed = []; saveDemoSet(); printInfo(); }
     else if (/^INFO$/i.test(c)) printInfo();
     else if (/^MAP:/i.test(c)) {   // 本物の車と同じ: コースを変えて止まり、新しいコースを送る
@@ -594,6 +1032,7 @@ function startDemo(){
         return;
       }
       run = false; s = 0; v = 0; laps = 0; sig = 0.03;
+      stopBlock = -1; stopSlow = stopCut = false;   // 止まるブロックも、なしに戻る
       blockSpeed = [];   // 本物の車と同じ: コースが変わったら、ブロックごとの速度は解除
       setPattern(p);
       const k = DEMO_COURSES.findIndex(x => x[1] === p);
@@ -604,16 +1043,34 @@ function startDemo(){
       if (n > MAX_BLOCKS_NANO) out(`-> このコースは ${n} ブロック。Arduino Nano は ${MAX_BLOCKS_NANO} ブロックまでなので、本物の車では Pico W・M5StampS3 で使えます`);
     }
     else if (c === 'MON:1') {}
-    else if (c === 'a') { run = !run; out(run ? '-> [SYSTEM] 自己位置推定・自動走行 スタート！（デモ）' : '-> [SYSTEM] 一時停止（デモ）'); }
-    else if (c === 'cmds') { run = false; out('-> モーター停止 & 自動走行オフ（デモ）'); }
+    else if (c === 'a') {
+      run = !run;
+      if (run && fromStart) { s = 0; v = 0; laps = 0; sig = 0.03; }
+      if (run) fromStart = false;
+      stopCut = false;
+      if (run) aimStop();
+      out(run ? '-> [SYSTEM] 自己位置推定・自動走行 スタート！（デモ）' : '-> [SYSTEM] 一時停止（デモ）');
+    }
+    else if (c === 'cmds') { run = false; stopCut = false; fromStart = true; out('-> モーター停止 & 自動走行オフ（デモ）。次の「スタート」は、スタートの線から走ります'); }
     else out(`受信コマンド: [${c}]（デモなので車には送っていません）`);
   };
   const step = () => {
     const dt = 0.1, v0 = v;
     // 0.01 秒きざみで動かす（ブレーキ 100 ms などが、きちんと効くように）。速さの式は本物の車の速度モデルと同じ
     for (let k = 0; k < 10; k++) {
-      const h = 0.01, target = run ? decideSpeed(segAt(s), s) : 0;
-      if (run) {
+      const h = 0.01;
+      if (run && stopBlock >= 0 && !stopCut && distToStop() <= stopDist()) {   // 今止めれば、ちょうどブロックの終わりで止まる
+        stopCut = true;
+        brakeLeft = demoSet.brk > 0 && v > 1.0 ? demoSet.brk / 1000 : 0;
+      }
+      const target = run && !stopCut ? decideSpeed(segAt(s), s) : 0;
+      if (stopCut) {
+        prevTarget = 0;
+        if (brakeLeft <= 0 && v < 0.05) {
+          run = false; stopCut = false; fromStart = true;
+          out(`-> [SYSTEM] 止まるブロックで止まりました（自動走行おわり）（デモ）。次の「スタート」は、スタートの線から走ります`);
+        }
+      } else if (run) {
         // 速度を大きく下げる所の始まりに、少しだけブレーキ（本物の車と同じ: 50 以上下がって、1 m/s より速いとき）
         if (demoSet.brk > 0 && target <= prevTarget - 50 && v > 1.0) brakeLeft = demoSet.brk / 1000;
         if (target > prevTarget) brakeLeft = 0;
@@ -640,71 +1097,374 @@ function startDemo(){
     out(`BLK:${j},LAP:${laps + 1},NAME:${sj.code},SPD:${pwm},VEL:${v.toFixed(2)},S:${s.toFixed(3)},SIG:${sig.toFixed(3)},G:3.50,HDG:${hdg.toFixed(1)},ACC:${f3(acc, 2)},GYR:${f3(gyr, 1)},MAG:${f3(mag, 1)}`);
   };
   timer = setInterval(step, 100);
+  setMode('blk');
   onConnected({kind: 'デモ', write: async t => { t.split('\n').map(x => x.trim()).filter(Boolean).forEach(cmd); },
     close: async () => { clearInterval(timer); }});
+}
+
+// ---- 速いM5 のデモ（m5_localization.ino と同じコマンド・同じ行。位置は推定ではなく本当の位置を送る）----
+//   本物の M5 はフラッシュに残すので、デモはスマホに残す（設定とコース）
+const LOC_DEMO_KEY = 'mini4wd-loc-demo-v1';
+function startLocDemo(){
+  const G_TRUE = 8.0;              // デモの車の、PWM 255 での速さ [m/s]
+  let sv = {};
+  try { sv = JSON.parse(localStorage.getItem(LOC_DEMO_KEY) || '{}') || {}; } catch (e) {}
+  const cfg = {...LOC_CFG_DEF};
+  if (sv.cfg) for (const k in cfg) if (sv.cfg[k] !== undefined && isFinite(+sv.cfg[k])) cfg[k] = +sv.cfg[k];
+  let spec = locParse(sv.crs || LOC_DEFAULT);
+  if (spec.err) spec = locParse(LOC_DEFAULT);
+  let g = locGeom(spec);
+  const save = () => { try { localStorage.setItem(LOC_DEMO_KEY, JSON.stringify({cfg, crs: spec.text})); } catch (e) {} };
+  let startLane = 2, run = 1, c = 0, s = 0, v = 0, t = 0, psi = 0, omega = 0, odo = 0, ms = 0;
+  let seen = 0, exit = null, av = 0, pwm = 0, zone = 0, timer = null, slowFrom = [];
+  const resetLearning = () => { slowFrom = Array(8).fill(cfg.BF); };
+  const reset = () => { c = 0; s = 0; v = 0; t = 0; psi = 0; omega = 0; seen = 0; exit = null; av = 0; };
+  resetLearning();
+  const lay = () => g.lays[(startLane + spec.nLc * c) % 3];
+  const nxt = () => g.lays[(startLane + spec.nLc * (c + 1)) % 3];
+  const out = text => setTimeout(() => feed(text + '\n'), 15);
+  const cfgLine = () => `CFG:1,MX:${cfg.MX},SP:${cfg.SP},BF:${cfg.BF.toFixed(2)},AL:${cfg.AL ? 1 : 0},AS:${cfg.AS.toFixed(2)},LP:${cfg.LP},LF:${cfg.LF.toFixed(2)},LZ:${cfg.LZ}`;
+  const crsLine = () => `CRS:${spec.text}`;
+  const nextSlope = (L, N) => {   // 次のスロープの番号と、上り坂までの距離
+    let best = -1, bd = 1e9;
+    L.slopes.forEach((r, j) => { const d = r - s; if (d >= 0 && d < bd) { bd = d; best = j; } });
+    N.slopes.forEach((r, j) => { const d = L.T - s + r; if (d < bd) { bd = d; best = j; } });
+    return best;
+  };
+  // 推定位置 → PWM とゾーン（M5 の Controller と同じ）
+  const control = () => {
+    const L = lay(), N = nxt();
+    if (c === 0 && locRowAt(L, s).seg === 0) {
+      if (t < 0.15) return [255, 0];   // スタートの一押し
+      for (let j = 0; j < L.slopes.length; j++)
+        if (locRowAt(L, L.slopes[j]).seg === 0 && !((seen >> j) & 1) && s < L.slopes[j]) return [cfg.SP, 1];
+    }
+    for (const r of L.slopes) if (s >= r && s < r + LOC_SL) return [cfg.SP, 2];
+    for (let j = 0; j < L.slopes.length; j++) { const d = L.slopes[j] - s; if (d >= 0 && d <= slowFrom[j]) return [cfg.SP, 1]; }
+    for (let j = 0; j < N.slopes.length; j++) if (L.T - s + N.slopes[j] <= slowFrom[j]) return [cfg.SP, 1];
+    for (const lc of L.lcs) if (lc.bridge && s >= lc.s0 && s < lc.b1) return [cfg.LZ, 3];
+    for (const lc of L.lcs) { const d = lc.s0 - s; if (lc.bridge && d >= 0 && d <= cfg.LF) return [cfg.LP, 4]; }
+    for (const lc of N.lcs) if (lc.bridge && L.T - s + lc.s0 <= cfg.LF) return [cfg.LP, 4];
+    return [cfg.MX, 0];
+  };
+  const step = () => {   // 10 ms
+    if (!run) return;      // 止まっているとき、M5 は推定を止めて、同じ位置を送り続ける
+    const h = 0.01, L = lay();
+    if (run === 1) {
+      [pwm, zone] = control();
+      const vTo = G_TRUE * pwm / 255;
+      v += (vTo - v) / (vTo >= v ? 0.25 : 0.5) * h;
+    } else { zone = control()[1]; pwm = 0; v = 1.0; }   // 手押しテスト: 1 m/s で押しているとして進める（モーターは回さない）
+    if (v < 0) v = 0;
+    const s0 = s, r = locRowAt(L, s), q = g.P[r.i];
+    omega = q.k === 'C' ? q.sign * v / (LOC_RC - q.sign * locOff(r.a)) : 0;
+    s += v * h; t += h; odo += v * h; psi += omega * h;
+    const r2 = s < L.T ? locRowAt(L, s) : null;
+    if (q.k === 'C' && (!r2 || g.P[r2.i].k !== 'C')) exit = {t, odo, v};   // コーナーを出た
+    L.slopes.forEach((ramp, j) => {
+      if (s0 < ramp && s >= ramp && !((seen >> j) & 1)) {   // 上り坂に着いた → スロープに入る速さを測って、減速開始位置を学習
+        seen |= 1 << j;
+        if (run === 1 && exit) {
+          const dist = odo - exit.odo;
+          av = dist >= 0.3 ? dist / Math.max(0.01, t - exit.t) : exit.v;
+          if (cfg.AL) { const dv = av - cfg.AS; slowFrom[j] = Math.max(0.5, Math.min(6, slowFrom[j] + (dv > 0 ? 0.5 : 0.25) * dv)); }
+        }
+      }
+    });
+    if (s >= L.T) { s -= L.T; c++; seen = 0; }
+  };
+  const tele = () => {
+    const L = lay(), N = nxt(), r = locRowAt(L, Math.min(s, L.T)), q = g.P[r.i], u = s - r.s0;
+    const bj = nextSlope(L, N);
+    const noise = () => (Math.random() - 0.5);
+    const pitch = q.k === 'SL' ? 9 * Math.sin(Math.PI * u / LOC.PC) : (q.k === 'W' ? 4 * Math.sin(2 * Math.PI * u / 0.27) : 0);
+    out(`T:${ms},C:${c},S:${s.toFixed(3)},LN:${r.a},L0:${L.L0},SEG:${r.seg},V:${v.toFixed(2)},G:${G_TRUE.toFixed(2)},` +
+        `PSI:${(psi * 180 / Math.PI).toFixed(1)},W:${omega.toFixed(2)},GZ:${(-omega * spec.dir + noise() * 0.1).toFixed(2)},` +
+        `P:${(pitch + noise() * 0.4).toFixed(1)},PWM:${run === 1 ? pwm : 0},Z:${run ? zone : 0},RUN:${run},` +
+        `BF:${(bj >= 0 ? slowFrom[bj] : 0).toFixed(2)},BJ:${bj},AV:${av.toFixed(2)}`);
+  };
+  const applySet = (k, x) => {   // M5 の applySetting と同じ範囲
+    const pw = y => Math.max(0, Math.min(255, Math.trunc(y)));
+    if (k === 'MX') cfg.MX = pw(x);
+    else if (k === 'SP') cfg.SP = pw(x);
+    else if (k === 'BF') { cfg.BF = Math.max(0, Math.min(6, x)); resetLearning(); }
+    else if (k === 'AL') cfg.AL = x > 0.5 ? 1 : 0;
+    else if (k === 'AS') cfg.AS = Math.max(0.3, Math.min(10, x));
+    else if (k === 'LP') cfg.LP = pw(x);
+    else if (k === 'LF') cfg.LF = Math.max(0, Math.min(4, x));
+    else if (k === 'LZ') cfg.LZ = pw(x);
+    else return;
+    save(); out(cfgLine());
+  };
+  const cmd = x => {
+    if (x.startsWith('course ')) {
+      const sp = locParse(x.slice(7));
+      if (!sp.err) { run = 0; spec = sp; g = locGeom(spec); resetLearning(); reset(); save(); }
+      out(crsLine());   // 読めなかったときは、今のコースを送り返す（M5 と同じ）
+    }
+    else if (x === 'getcrs') out(crsLine());
+    else if (x.startsWith('set ')) { const m = x.slice(4).trim().split(/\s+/); if (m.length >= 2 && isFinite(parseFloat(m[1]))) applySet(m[0], parseFloat(m[1])); }
+    else if (x === 'getcfg') out(cfgLine());
+    else if (x === 'setdef') { Object.assign(cfg, LOC_CFG_DEF); resetLearning(); save(); out(cfgLine()); }
+    else if (x === 'r' || x === 'R') { run = 0; resetLearning(); reset(); }
+    else if (x.startsWith('lane') && x.length === 5) { const n = +x[4]; if (n >= 0 && n <= 2) { startLane = n; reset(); } }
+    else if (x === 't') { if (run) run = 0; else { reset(); run = 2; } }
+    else if (x === 'a') { if (run === 1) run = 0; else { reset(); run = 1; } }
+    else if (x === 'cmds' || x.startsWith('cmd0')) run = 0;
+    // それ以外（MON:1、CRS? など）は、M5 と同じく何もしない
+  };
+  timer = setInterval(() => { for (let k = 0; k < 4; k++) { step(); ms += 10; } tele(); }, 40);
+  setMode('loc');
+  onConnected({kind: 'デモ', loc: true, write: async t => { t.split('\n').map(x => x.trim()).filter(Boolean).forEach(cmd); },
+    close: async () => { clearInterval(timer); }});
+  out(cfgLine()); out(crsLine());   // M5 と同じく、つながったら設定とコースを送る
 }
 
 // ===================== 画面のボタン =====================
 $('bSerial').onclick = connectSerial;
 $('bBle').onclick = connectBle;
-$('bDemo').onclick = () => startDemo();
+$('bDemo').onclick = () => startAnyDemo();
 $('bClose').onclick = disconnect;
 $('bStart').onclick = () => send('a\n');
 $('bStop').onclick = () => send('cmds\n');
-$('cmdForm').addEventListener('submit', e => {
+// ---- 止まるブロック（ブロックの車だけ）: 4 と入れると、自動走行でブロック 4 の終わりで止まる（STOP:4）。-1 でなし ----
+//   車は、決まった番号を CRS: の行の STOP: で返してくる
+function parseStopNo(text){
+  const t = text.normalize('NFKC').trim().replace(/[ー−]/g, '-');
+  return /^\d+$/.test(t) ? +t : (/^-\d*$/.test(t) ? -1 : null);
+}
+function sendStop(n){
+  if (!link || !st.info || st.info.stop === null || !courseOk) return;
+  clearTimeout(stopTimer);
+  if (n >= st.info.codes.length) {
+    stopWait = null; stopMsg = `${n} 番はありません（0〜${st.info.codes.length - 1}）`;
+    stopTimer = setTimeout(() => { stopMsg = ''; stopUi(); }, 5000);
+  } else {
+    stopWait = n; stopMsg = '車に送っています…';
+    stopTimer = setTimeout(() => { if (stopWait === null) return; stopWait = null; stopMsg = '車から返事がありません。もう一度入れてください'; stopUi(); }, 3000);
+    send(`STOP:${n}\n`); log(`> STOP:${n}`);
+  }
+  stopUi();
+}
+function stopUi(){
+  const known = !!link && courseOk && mode === 'blk' && !!st.info, n = known ? st.info.stop : null;
+  for (const id of ['stopNo', 'bStopSet']) $(id).disabled = n === null;
+  $('bStopClr').disabled = n === null || n < 0;
+  const el = $('stopTxt');
+  el.className = 'hint blkOnly' + (known && (stopMsg || n === null) ? ' warn' : (n !== null && n >= 0 ? ' on' : ''));
+  el.textContent = known && stopMsg ? stopMsg
+    : known && n === null ? 'この車のプログラムは古いので、番号では止まれません（新しいプログラムを書き込むと使えます）'
+    : n !== null && n >= 0 ? `ブロック ${n} の終わりで止まります（もう通りすぎたときは、次に回ってきたとき）`
+    : '番号を入れると、自動走行でそのブロックの終わりで止まります' + (known ? '。いまは なし' : '');
+  dirty = true;
+}
+$('stopForm').addEventListener('submit', e => {
   e.preventDefault();
-  const c = $('cmd').value.trim();
-  if (!c || !link) return;
-  send(c + '\n');
-  log('> ' + c);
-  $('cmd').value = '';
+  const n = parseStopNo($('stopNo').value);
+  if (n === null) { $('stopNo').focus(); return; }
+  sendStop(n);
+  $('stopNo').value = ''; $('stopNo').blur();   // 数字のキーボードを閉じて、コースが見えるようにする
 });
+$('bStopClr').onclick = () => sendStop(-1);
+stopUi();
 // ---- 速さを変える（本物の車にもデモにも、同じコマンドを送る）----
-//   ブロックの種類ごとの速さ（SPD:）、遅い所の何 m 手前から下げるか（PRE:）、ブレーキの時間（BRK:）
+//   スタート時の速さ（ST:）、ブロックの種類ごとの速さ（SPD:）、遅い所の何 m 手前から下げるか（PRE:）、ブレーキの時間（BRK:）
 const SPD_ROWS = [
+  ['ST', 'スタート時', 255, 5],
   ['S', '直線', 255, 5], ['L', '左カーブ', 255, 5], ['R', '右カーブ', 255, 5],
   ['W', 'スロープ上り', 255, 5], ['V', 'スロープ下り', 255, 5],
   ['A', '立体交差 上り', 255, 5], ['O', '立体交差 橋', 255, 5], ['D', '立体交差 下り', 255, 5],
   ['PRE', '手前で減速 m', 1.5, 0.05], ['BRK', 'ブレーキ ms', 500, 10],
 ];
-const spdFmt = (k, x) => k === 'PRE' ? (+x).toFixed(2) : String(Math.round(+x));
+const spdFmt = (k, x) => k === 'PRE' ? (+x).toFixed(2) : (k === 'ST' && +x <= 0 ? 'なし' : String(Math.round(+x)));
 $('spdRows').innerHTML = SPD_ROWS.map(([k, label, max, step]) => {
-  const val = k === 'PRE' ? demoSet.pre : (k === 'BRK' ? demoSet.brk : demoSet.type[k]);
-  return `<label class="srow${k === 'PRE' ? ' gap' : ''}"><span>${label}${k.length === 1 ? `<b>${k}</b>` : ''}</span>` +
+  const val = k === 'ST' ? demoSet.start : (k === 'PRE' ? demoSet.pre : (k === 'BRK' ? demoSet.brk : demoSet.type[k]));
+  return `<label class="srow${k === 'PRE' || k === 'S' ? ' gap' : ''}"><span>${label}${k.length === 1 ? `<b>${k}</b>` : ''}</span>` +
     `<input type="range" min="0" max="${max}" step="${step}" value="${val}" data-k="${k}" aria-label="${label}${k.length === 1 ? `（${k}）` : ''}" disabled><output>${spdFmt(k, val)}</output></label>`;
 }).join('');
 const spdInput = k => $('spdRows').querySelector(`input[data-k="${k}"]`);
 function setSpd(k, x){ const el = spdInput(k); if (!el) return; el.value = x; el.nextElementSibling.textContent = spdFmt(k, x); }
-function applySpdLine(t){   // [SPD] S=255,L=255,...,D=100 PRE=0.30 BRK=100
+function applySpdLine(t){   // [SPD] S=255,L=255,...,D=100 PRE=0.30 BRK=100 ST=0
   const body = t.slice(t.indexOf('[SPD]') + 5);
   for (const m of body.matchAll(/\b([SLRWVAOD])=(\d+)/g)) setSpd(m[1], +m[2]);
   const pre = body.match(/PRE=([\d.]+)/), brk = body.match(/BRK=(\d+)/);
   if (pre) setSpd('PRE', +pre[1]);
   if (brk) setSpd('BRK', +brk[1]);
+  const st = body.match(/\bST=(\d+)/);   // 前のプログラムの車は ST= を送ってこない → つまみを使えなくして知らせる
+  if (st) setSpd('ST', +st[1]);
+  else if (brk) { setSpd('ST', 0); spdInput('ST').nextElementSibling.textContent = '—'; }
+  if (st || brk) { spdInput('ST').disabled = !st || !link; $('stOld').hidden = !!st; }
 }
 $('spdRows').addEventListener('input', e => { const el = e.target; if (el.dataset.k) el.nextElementSibling.textContent = spdFmt(el.dataset.k, el.value); });
 $('spdRows').addEventListener('change', e => {   // 指をはなしたときだけ送る（本物の車は送るたびに設定を保存するため）
   const el = e.target, k = el.dataset.k;
   if (!k || !link) return;
-  const c = k === 'PRE' ? `PRE:${spdFmt(k, el.value)}` : (k === 'BRK' ? `BRK:${spdFmt(k, el.value)}` : `SPD:${k}=${spdFmt(k, el.value)}`);
+  const c = k === 'ST' ? `ST:${Math.round(+el.value)}` : k === 'PRE' ? `PRE:${spdFmt(k, el.value)}` : (k === 'BRK' ? `BRK:${spdFmt(k, el.value)}` : `SPD:${k}=${spdFmt(k, el.value)}`);
   send(c + '\n'); log('> ' + c);
 });
 $('spdDef').onclick = () => { if (link) { send('SPDDEF\n'); log('> SPDDEF'); } };
 $('spdRead').onclick = () => { if (link) { send('INFO\n'); log('> INFO'); } };
 
-const QUICK = [['INFO', 'INFO'], ['コースを聞く', 'CRS?'], ['ブレーキなし', 'BRK:0'], ['ブレーキ 100 ms', 'BRK:100']];
-$('quick').innerHTML = QUICK.map(([label], i) => `<button type="button" data-i="${i}" disabled>${label}</button>`).join('');
+const QUICK_BLK = [];   // Nano・Pico W・M5 はボタンなし（コースはつなぐと自動で聞く。設定とブレーキは「速さを変える」で）
+// 速いM5: monitor.py の下のボタンと同じ（開始/停止 a・停止 cmds は上の大きいボタン）
+const QUICK_LOC = [['手押しテスト', 't'], ['リセット（学習も消す）', 'r'], ['内側スタート', 'lane0'], ['中央スタート', 'lane1'], ['外側スタート', 'lane2'], ['コースを聞く', 'getcrs']];
+const quickList = () => (mode === 'loc' ? QUICK_LOC : QUICK_BLK);
+function renderQuick(){
+  $('quick').innerHTML = quickList().map(([label, c], i) =>
+    `<button type="button" data-i="${i}"${/^lane\d$/.test(c) ? ' aria-pressed="false"' : ''}${link ? '' : ' disabled'}>${label}</button>`).join('');
+}
+renderQuick();
 $('quick').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || !link) return;
-  const c = QUICK[+b.dataset.i][1];
+  const c = quickList()[+b.dataset.i][1];
   send(c + '\n'); log('> ' + c);
 });
+
+// ---- 走行の設定（速いM5）: monitor.py のスライダーと同じ。キーは M5 の「set キー 値」と同じ ----
+const LOC_SET = [
+  ['grp', 'スロープ', '#ffb02e'],
+  ['BF', '減速開始 m手前', 0, 6, 0.1],
+  ['SP', '減速中の PWM', 0, 255, 1],
+  ['AL'],
+  ['AS', '学習の目標 m/s', 0.5, 5, 0.1],
+  ['grp', '立体交差（外側レーンの周だけ）', '#c99be6'],
+  ['LF', '減速開始 m手前', 0, 4, 0.1],
+  ['LP', '手前の PWM', 0, 255, 1],
+  ['LZ', '渡るときの PWM', 0, 255, 1],
+  ['grp', '全開', '#ff6b6b'],
+  ['MX', '全開の PWM', 0, 255, 1],
+];
+const LOC_DEC = {BF: 1, AS: 1, LF: 1};   // 小数のもの
+function locSetFmt(k, x){
+  x = +x;
+  if (!LOC_DEC[k]) return String(Math.round(x));
+  return Math.abs(x * 10 - Math.round(x * 10)) > 1e-6 ? x.toFixed(2) : x.toFixed(1);
+}
+let grpName = '';
+$('locSet').innerHTML = LOC_SET.map(([k, label, a, b, stp]) => {
+  if (k === 'grp') { grpName = label; return `<p class="grp" style="color:${a}">■ ${label}</p>`; }
+  const v = LOC_CFG_DEF[k];
+  if (k === 'AL') return `<label class="chk"><input type="checkbox" data-lk="AL"${v ? ' checked' : ''} disabled><span>減速を始める位置を、スロープに入る速さで自動で調整する（自動学習）</span></label>`;
+  return `<label class="srow"><span>${label}</span><input type="range" min="${a}" max="${b}" step="${stp}" value="${v}" data-lk="${k}" aria-label="${grpName}: ${label}" disabled><output>${locSetFmt(k, v)}</output></label>`;
+}).join('');
+const locBusy = {};   // 指で動かしている最中のつまみ（M5 から来た値で動かさない）
+const locInput = k => $('locSet').querySelector(`input[data-lk="${k}"]`);
+function syncLocSet(){
+  const cf = loc.cfg;
+  if (!cf) return;
+  for (const k of Object.keys(LOC_CFG_DEF)) {
+    const el = locInput(k);
+    if (!el || locBusy[k] || !(k in cf)) continue;
+    if (k === 'AL') el.checked = !!cf.AL;
+    else { el.value = cf[k]; el.nextElementSibling.textContent = locSetFmt(k, cf[k]); }
+  }
+  const t = loc.cfgAt;
+  $('locSetSt').textContent = `M5 の設定を読みました（${p2(t.getHours())}:${p2(t.getMinutes())}:${p2(t.getSeconds())}）。` +
+    (link && link.loc ? 'デモの設定は、このスマホに残ります。' : 'M5 が止まっているときに、M5 のフラッシュに保存されます。');
+}
+$('locSet').addEventListener('input', e => {
+  const el = e.target, k = el.dataset.lk;
+  if (!k || k === 'AL') return;
+  locBusy[k] = true;
+  el.nextElementSibling.textContent = locSetFmt(k, el.value);
+});
+$('locSet').addEventListener('change', e => {   // 指をはなしたときだけ送る（M5 は受け取るたびに保存するため）
+  const el = e.target, k = el.dataset.lk;
+  if (!k) return;
+  locBusy[k] = false;
+  if (!link) return;
+  const c = `set ${k} ${k === 'AL' ? (el.checked ? 1 : 0) : locSetFmt(k, el.value)}`;
+  send(c + '\n'); log('> ' + c);
+});
+$('locSetDef').onclick = () => { if (link) { send('setdef\n'); log('> setdef'); } };
+$('locSetRead').onclick = () => { if (link) { send('getcfg\n'); log('> getcfg'); } };
+
+// ---- コースを変える（速いM5）: 部品の並びを作って「course …」で M5 に送る ----
+const LOC_PIECES = [['S', '直線'], ['L', '左カーブ'], ['R', '右カーブ'], ['SL', 'スロープ'], ['W', 'ウェーブ'], ['LC', 'レーンチェンジ']];
+const LOC_PIECE_INK = {S: '#ebebf0', L: '#ff7a7a', R: '#7aa8ff', SL: '#f0b04a', W: '#5fd08f', LC: '#c49af0'};
+const LOC_ERR = {
+  'empty': '部品を並べてください。',
+  'unknown piece': '知らない部品があります（使えるのは S L R SL W LC）。',
+  'bad number': '数の書き方がちがう所があります（例 S2、S0.5、L4）。',
+  'bad count': '数が使えない所があります（S・W は 20 枚まで、L・R・SL・LC は 1〜8 の整数）。',
+  'too many pieces': '部品が多すぎます（64 枚・スロープ 8 個・レーンチェンジ 6 個まで）。',
+  'too long': '長すぎます（120 文字まで）。',
+};
+$('locAdd').innerHTML = LOC_PIECES.map(([v, label]) =>
+  `<button type="button" data-add="${v}" aria-label="${label}（${v}）"><b style="color:${LOC_PIECE_INK[v]}">${v}</b><small>${label}</small></button>`).join('');
+$('locEd').innerHTML = [['undo', '1 つ戻す'], ['m5', 'M5 のコースに戻す'], ['def', '最初のコース']].map(([v, label]) =>
+  `<button type="button" data-ed="${v}">${label}</button>`).join('');
+let locEd = {sp: null, g: null, ok: false}, locEdDirty = false, locPrevDirty = true;
+const locToks = () => $('locCrs').value.toUpperCase().split(/[\s,]+/).filter(Boolean);
+function locCrsButtons(){
+  $('locCrsSend').disabled = !link || !locEd.ok;
+}
+function locCrsRefresh(){
+  const sp = locParse($('locCrs').value);
+  let t, cls = 'warn', g = null, ok = false;
+  if (sp.err && sp.err !== 'turn') t = LOC_ERR[sp.err] || sp.err;
+  else {
+    g = locGeom(sp);
+    if (sp.err === 'turn') {
+      t = `カーブの合計が ${sp.turn * 45}° です。1 周で 360°（左回りは L が R より 8 個多い、右回りは R が 8 個多い）にしてください。`;
+    } else {
+      ok = true;
+      const Ts = g.lays.map(l => l.T);
+      t = `1 周 ${Math.min(...Ts).toFixed(2)}〜${Math.max(...Ts).toFixed(2)} m（走るレーンでちがう）。` +
+        (sp.nLc === 0 ? 'レーンチェンジなし（同じレーンを走り続ける）。' : (sp.nLc % 3 ? `レーンチェンジ ${sp.nLc} 回 → 3 周で元のレーンに戻る。` : ''));
+      if (g.gap > 0.03) t += ` 注意: スタートに ${g.gap.toFixed(2)} m 戻っていません（直線の数を確かめてください）。`;
+      else cls = 'ok';
+      if (loc.g && loc.g.text === sp.text) t += ' 今の M5 のコースと同じです。';
+    }
+  }
+  locEd = {sp, g, ok};
+  $('locCrsInfo').textContent = t;
+  $('locCrsInfo').className = $('locCrs').value.trim() ? cls : '';
+  locCrsButtons();
+  locPrevDirty = true;
+}
+function locSetText(toks){ $('locCrs').value = toks.join(' '); locEdDirty = true; locCrsRefresh(); }
+$('locCrsBox').addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b || b.disabled) return;
+  const toks = locToks(), last = toks[toks.length - 1];
+  const m = last ? last.match(/^(SL|LC|S|L|R|W)(\d*\.?\d*)$/) : null;
+  const amt = m ? (m[2] ? parseFloat(m[2]) : 1) : 0;
+  if (b.dataset.add) {   // 同じ部品が続くときは、数を 1 ふやす（L L → L2）
+    const v = b.dataset.add;
+    if (m && m[1] === v && isFinite(amt)) toks[toks.length - 1] = v + fmtAmt(amt + 1);
+    else toks.push(v);
+    locSetText(toks);
+  } else if (b.dataset.ed === 'undo') {
+    if (!toks.length) return;
+    if (m && amt > 1 + 1e-9) toks[toks.length - 1] = m[1] + (amt - 1 === 1 ? '' : fmtAmt(amt - 1));
+    else toks.pop();
+    locSetText(toks);
+  } else if (b.dataset.ed === 'm5') {
+    if (!loc.g) { note('M5 のコースをまだ受け取っていません'); return; }
+    $('locCrs').value = loc.g.text; locEdDirty = false; locCrsRefresh();
+  } else if (b.dataset.ed === 'def') {
+    $('locCrs').value = LOC_DEFAULT; locEdDirty = true; locCrsRefresh();
+  }
+});
+$('locCrs').addEventListener('input', () => { locEdDirty = true; locCrsRefresh(); });
+$('locCrsBox').addEventListener('toggle', () => { locPrevDirty = true; });
+$('locCrsSend').onclick = () => {
+  if (!link || !locEd.ok) return;
+  loc.sent = locEd.sp.text;
+  const c = 'course ' + locEd.sp.text;
+  send(c + '\n'); log('> ' + c);
+  locEdDirty = false;
+  note('M5 にコースを送りました。返事を待っています…');
+};
+$('locCrs').value = LOC_DEFAULT;
+locCrsRefresh();
 
 // ===================== コースを作る（ブロックのボタンを押して、どんどんつなげる） =====================
 //   ・1 周分を、スタート（下の直線・右向き）からボタンで作る。スタートに戻って向きもそろえば「輪になった」
 //   ・3 レーンにするとき、立体交差（A O D）を入れた 1 周から、1・2 周目は A O D を平らな S S S にした 3 周分を作る
 //     （ジャパンカップJr.と同じ: 内 → 中 → 外 → 立体交差で内に戻る）
-//   ・輪になったら、デモで走らせる / コマンド欄に「MAP:…」を入れて車に送る
+//   ・輪になったら、デモで走らせる / 「MAP:…」で車に送る
 const B_SLEN = 0.539, B_RAD = 0.5455, B_MAX = 128, B_NANO = 48;
 // スロープは上り（W）と下り（V）を別のボタンにする（W S S S V のように、上った先に直線があることもあるため）
 // 立体交差は、上り・橋・下り（A O D）がいつも続くので 1 つのボタン
@@ -767,8 +1527,8 @@ function bButtons(){
   const r = bRes;
   if (!r) return;
   const usable = r.closed && r.total <= B_MAX;
-  $('bRun').disabled = !usable || (!!link && link.kind !== 'デモ');
-  $('bToCmd').disabled = !usable;
+  $('bRun').disabled = !usable || (!!link && (link.kind !== 'デモ' || !!link.loc));
+  $('bToCar').disabled = !usable || !link || link.kind === 'デモ';
   $('bBlocks').querySelector('[data-add="AOD"]').disabled = r.lap.includes('AOD');   // 立体交差は 1 周に 1 つ
   for (const k of ['undo', 'clear']) $('bEdit').querySelector(`[data-ed="${k}"]`).disabled = !r.n;
   $('bEdit').querySelector('[data-ed="close"]').disabled = !r.n || r.closed;
@@ -887,16 +1647,19 @@ $('bRun').onclick = () => {
   setCustom(r.full);
   $('demoCourse').value = 'c';
   if (!link) startDemo();
-  else if (link.kind === 'デモ') { const c = 'MAP:' + r.full; send(c + '\n'); log('> ' + c); note('作ったコースにしました。「スタート / 一時停止」で走ります'); }
+  else if (link.kind === 'デモ' && !link.loc) { const c = 'MAP:' + r.full; send(c + '\n'); log('> ' + c); note('作ったコースにしました。「スタート / 一時停止」で走ります'); }
   else return;
   $('course').scrollIntoView({behavior: 'smooth', block: 'start'});
 };
-$('bToCmd').onclick = () => {
+$('bToCar').onclick = () => {
   const r = bRes;
-  if (!r.closed) return;
-  $('cmd').value = 'MAP:' + r.full;
-  $('cmdForm').scrollIntoView({behavior: 'smooth', block: 'center'});
-  note(link ? 'コマンド欄に入れました。「送る」で車に送ります' : 'コマンド欄に入れました。車につないでから「送る」を押してください');
+  if (!r.closed || r.total > B_MAX || !link || link.kind === 'デモ') return;
+  clearTimeout(crsTimer);
+  crsWait = r.full;
+  note('車にコースを送りました。返事を待っています…');
+  crsTimer = setTimeout(() => { crsWait = null; note('車から返事がありません。もう一度「車に送る」を押してください'); }, 5000);
+  send('MAP:' + r.full + '\n'); log('> MAP:' + r.full);
+  $('note').scrollIntoView({behavior: 'smooth', block: 'center'});
 };
 
 const cvB = $('bCanvas');
@@ -935,7 +1698,17 @@ const rec = [];
 const HEAD = ['Timestamp', 'Lap', 'BlockID', 'BlockName', 'Confidence(%)', 'MotorSpeed', 'ACC_X', 'ACC_Y', 'ACC_Z', 'GYR_X', 'GYR_Y', 'GYR_Z', 'MAG_X', 'MAG_Y', 'MAG_Z', 'S(m)', 'VEL(m/s)', 'SIG(m)', 'HDG(deg)'];
 const p2 = x => String(x).padStart(2, '0');
 function stamp(t, ms){ return `${t.getFullYear()}-${p2(t.getMonth() + 1)}-${p2(t.getDate())} ${p2(t.getHours())}:${p2(t.getMinutes())}:${p2(t.getSeconds())}` + (ms ? '.' + String(t.getMilliseconds()).padStart(3, '0') : ''); }
+let recMode = null;   // 記録の中身（'blk' か 'loc'）。列がちがうので、ちがうほうの行は混ぜない
+// 速いM5: monitor.py の走行ログと同じ列（ミニ四駆_走行ログ フォルダに入れると monitor.py --replay で再生できる）
+function recordLoc(raw){
+  if (recMode && recMode !== 'loc') return;
+  recMode = 'loc';
+  rec.push([(Date.now() / 1000).toFixed(3), ...LOC_FIELDS.map(k => raw[k] ?? '')]);
+  if (rec.length % 10 === 1) $('recInfo').textContent = `記録 ${rec.length} 行`;
+}
 function record(){
+  if (recMode && recMode !== 'blk') return;
+  recMode = 'blk';
   const z = [0, 0, 0];
   const v = x => x === null ? '' : x;
   rec.push([stamp(new Date(), true), v(st.lap), v(st.blk), st.name, st.prb === null ? '' : (st.prb * 100).toFixed(1), v(st.spd),
@@ -952,15 +1725,19 @@ $('bRec').onclick = () => {
 $('bCsv').onclick = () => {
   if (!rec.length) return;
   const q = x => { const t = String(x); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
-  const csv = '﻿' + [HEAD, ...rec].map(r => r.map(q).join(',')).join('\r\n') + '\r\n';
+  const isLoc = recMode === 'loc';
+  // 速いM5 は monitor.py と同じ形（BOM なし・改行 \r\n）、ブロックの車は Excel で開ける形（BOM つき）
+  const csv = (isLoc ? '' : '﻿') + [isLoc ? ['PC_TIME', ...LOC_FIELDS] : HEAD, ...rec].map(r => r.map(q).join(',')).join('\r\n') + '\r\n';
   const t = new Date();
-  const name = `run_log_${t.getFullYear()}${p2(t.getMonth() + 1)}${p2(t.getDate())}_${p2(t.getHours())}${p2(t.getMinutes())}${p2(t.getSeconds())}.csv`;
+  const ts = `${t.getFullYear()}${p2(t.getMonth() + 1)}${p2(t.getDate())}_${p2(t.getHours())}${p2(t.getMinutes())}${p2(t.getSeconds())}`;
+  const name = isLoc ? `${ts}.csv` : `run_log_${ts}.csv`;
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([csv], {type: 'text/csv'}));
   a.download = name;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-  note(`${name} を保存しました（${rec.length} 行。ダウンロードのフォルダ）`);
+  note(`${name} を保存しました（${rec.length} 行。ダウンロードのフォルダ）` +
+    (isLoc ? '。PC の「ミニ四駆_走行ログ」フォルダに入れると、python monitor.py --replay で再生できます' : ''));
 };
 
 // ===================== 画面をつけたままにする =====================
@@ -1025,6 +1802,27 @@ function paintBlocks(c, g, P, sc, cur){
   return lanePx;
 }
 
+// 止まるブロックの終わりに、黒い線と「STOP 番号」を描く（iikannji2.py と同じ）
+function paintStop(c, g, P, n){
+  if (!(n >= 0 && n < g.segs.length)) return;
+  const off = laneOffset(g, n, 1), half = LANE_M * 0.75;
+  const a = P(worldPoint(g, n, 1, off - half)), b = P(worldPoint(g, n, 1, off + half));
+  c.lineCap = 'butt';
+  for (const [w, ink] of [[8, '#fff'], [4, '#0a0a0a']]) { c.beginPath(); c.moveTo(...a); c.lineTo(...b); c.lineWidth = w; c.strokeStyle = ink; c.stroke(); }
+  // 文字は、コースの帯の外（内側のレーンなら内側）に置く
+  const edge = ((g.rings - 1) / 2 + 0.8) * LANE_M * (off > 0 ? 1 : -1);
+  const p = P(worldPoint(g, n, 1, 0)), q = P(worldPoint(g, n, 1, edge));
+  const d = Math.max(1, Math.hypot(q[0] - p[0], q[1] - p[1])), ux = (q[0] - p[0]) / d, uy = (q[1] - p[1]) / d;
+  const text = `STOP ${n}`;
+  c.font = '700 12px system-ui,sans-serif';
+  const w = c.measureText(text).width + 10, h = 18;
+  const push = 4 + Math.abs(ux) * w / 2 + Math.abs(uy) * h / 2;
+  const W = cvCourse.clientWidth, H = cvCourse.clientHeight;
+  const x = Math.max(w / 2 + 2, Math.min(W - w / 2 - 2, q[0] + ux * push)), y = Math.max(h / 2 + 2, Math.min(H - h / 2 - 2, q[1] + uy * push));
+  c.fillStyle = '#c8142d'; c.fillRect(x - w / 2, y - h / 2, w, h);
+  c.fillStyle = '#fff'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(text, x, y + 0.5);
+}
+
 let car = null, lastT = 0;
 function drawCourse(now){
   const [c, W, H] = prep(cvCourse);
@@ -1036,6 +1834,7 @@ function drawCourse(now){
   }
   const {sc, P} = fitView(g.box, W, H, 10, 0.3);
   const lanePx = paintBlocks(c, g, P, sc, st.blk);
+  if (st.info && st.info.stop !== null) paintStop(c, g, P, st.info.stop);
   // 車（マイコンが送るコース上の距離 S で描く。なめらかに追いかける）
   if (st.blk !== null && st.s !== null && st.blk >= 0 && st.blk < g.segs.length) {
     const sg = g.segs[st.blk];
@@ -1123,18 +1922,231 @@ function drawStats(){
   put('vHdg', st.hdg, 0, '°');
 }
 
-new ResizeObserver(() => { dirty = true; bDirty = true; }).observe(document.body);
+// ===================== 速いM5 を描く =====================
+const LOC_INK = {S: '#3b4455', W: '#2a7a52', SL: '#9a6a24', LC: '#566070', C1: '#8a3a44', C2: '#34558f'};
+// 部品 i の f0〜f1 の、コースの幅の形（パスだけ作る）
+function locBand(c, g, P, i, f0, f1, steps, half){
+  c.beginPath();
+  for (let k = 0; k <= steps; k++) { const [x, y] = P(locPt(g, i, f0 + (f1 - f0) * k / steps, half)); k ? c.lineTo(x, y) : c.moveTo(x, y); }
+  for (let k = steps; k >= 0; k--) { const [x, y] = P(locPt(g, i, f0 + (f1 - f0) * k / steps, -half)); c.lineTo(x, y); }
+  c.closePath();
+}
+function diamond(c, x, y, r, fill, stroke){
+  c.beginPath(); c.moveTo(x, y - r); c.lineTo(x + r, y); c.lineTo(x, y + r); c.lineTo(x - r, y); c.closePath();
+  c.fillStyle = fill; c.fill(); c.lineWidth = 1.5; c.strokeStyle = stroke; c.stroke();
+}
+// コース（部品・3 レーンの道・START・名前）を描く
+function paintLoc(c, g, P, sc){
+  const half = 1.5 * LOC.LW + 0.015;
+  c.lineJoin = 'round';
+  g.P.forEach((q, i) => {
+    const steps = q.k === 'C' ? Math.max(3, Math.ceil(q.ang / (Math.PI / 20))) : 1;
+    locBand(c, g, P, i, 0, 1, steps, half);
+    c.fillStyle = q.k === 'C' ? (q.no % 2 ? LOC_INK.C1 : LOC_INK.C2) : LOC_INK[q.k];
+    c.fill(); c.lineWidth = 1; c.strokeStyle = '#151a23'; c.stroke();
+    if (q.k === 'LC') { locBand(c, g, P, i, LOC.BF / q.len, LOC.BT / q.len, 1, half); c.fillStyle = 'rgba(160,108,213,.8)'; c.fill(); }
+    if (q.k === 'SL') {   // 頂上（点線）
+      const [ax, ay] = P(locPt(g, i, 0.5, half)), [bx, by] = P(locPt(g, i, 0.5, -half));
+      c.setLineDash([3, 3]); c.strokeStyle = '#ffd08a'; c.lineWidth = 1.5;
+      c.beginPath(); c.moveTo(ax, ay); c.lineTo(bx, by); c.stroke(); c.setLineDash([]);
+    }
+  });
+  // 3 つのレーンから始まる周の、マシン中心の道
+  c.setLineDash([6, 4]); c.lineWidth = Math.max(1.2, Math.min(2, sc * 0.016));
+  g.paths.forEach((pts, l) => {
+    c.strokeStyle = LANE_INK[l]; c.beginPath();
+    pts.forEach((p, k) => { const [x, y] = P(p); k ? c.lineTo(x, y) : c.moveTo(x, y); });
+    c.stroke();
+  });
+  c.setLineDash([]);
+  // START の線
+  const [ax, ay] = P(locPt(g, 0, 0, half)), [bx, by] = P(locPt(g, 0, 0, -half));
+  c.strokeStyle = '#ffffff'; c.lineWidth = 3;
+  c.beginPath(); c.moveTo(ax, ay); c.lineTo(bx, by); c.stroke();
+  c.fillStyle = '#e8edf5'; c.font = '700 12px system-ui,sans-serif'; c.textAlign = 'left';
+  c.textBaseline = by >= ay ? 'top' : 'bottom';
+  c.fillText('START →', bx - 4, by + (by >= ay ? 3 : -3));
+  // 名前（コースの内側に）。小さい画面では出さない
+  if (sc >= 55 && g.P.length <= 40) {
+    c.font = `600 ${Math.max(10, Math.min(13, sc * 0.08)).toFixed(1)}px system-ui,sans-serif`;
+    c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = '#c9d2e0';
+    const done = new Set();
+    g.P.forEach((q, i) => {
+      let name = null, pt = null;
+      if (q.k === 'C') {
+        if (done.has(q.no)) return;
+        done.add(q.no);
+        const grp = g.P.map((x, j) => j).filter(j => g.P[j].k === 'C' && g.P[j].no === q.no);
+        const tot = grp.reduce((a, j) => a + g.P[j].ang, 0);
+        let acc = 0, mi = grp[0], mf = 0.5;
+        for (const j of grp) { if (acc + g.P[j].ang >= tot / 2) { mi = j; mf = (tot / 2 - acc) / g.P[j].ang; break; } acc += g.P[j].ang; }
+        name = `${q.no}コーナー`; pt = locPt(g, mi, mf, q.sign * (half + 0.15));
+      } else if (q.k !== 'S') {
+        name = {SL: 'スロープ', W: 'ウェーブ', LC: 'レーンチェンジ'}[q.k];
+        pt = locPt(g, i, 0.5, half + 0.11);
+      }
+      if (name) { const [x, y] = P(pt); c.fillText(name, x, y); }
+    });
+  }
+}
+// 減速を始める所（◆）と全開に戻す所（◇）。スロープはどのレーンの周にもある、立体交差は外側レーンの周だけ
+function paintLocMarks(c, g, P){
+  const cf = loc.cfg || LOC_CFG_DEF;
+  const wrap = (lay, x) => ((x % lay.T) + lay.T) % lay.T;
+  for (const lay of g.lays) {
+    lay.slopes.forEach((r, j) => {
+      const bf = loc.learned[j] ?? cf.BF;
+      const [x0, y0] = P(locCarPt(g, lay.L0, wrap(lay, r - bf)));
+      const [x1, y1] = P(locCarPt(g, lay.L0, Math.min(lay.T, r + LOC_SL)));
+      diamond(c, x0, y0, 5.5, '#ffb02e', '#151a23');
+      diamond(c, x1, y1, 4.5, '#151a23', '#ffb02e');
+    });
+    for (const lc of lay.lcs) if (lc.bridge) {
+      const [x0, y0] = P(locCarPt(g, lay.L0, wrap(lay, lc.s0 - cf.LF)));
+      const [x1, y1] = P(locCarPt(g, lay.L0, Math.min(lay.T, lc.b1)));
+      diamond(c, x0, y0, 5.5, '#c99be6', '#151a23');
+      diamond(c, x1, y1, 4.5, '#151a23', '#c99be6');
+    }
+  }
+}
+function drawLocMain(now){
+  const [c, W, H] = prep(cvCourse);
+  const g = loc.g;
+  if (!g) {
+    c.fillStyle = '#9aa6b8'; c.font = '14px system-ui,sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText(link ? 'M5 からコースを受け取るのを待っています…' : '上のボタンで車につないでください', W / 2, H / 2);
+    return;
+  }
+  const {sc, P} = fitView(g.box, W, H, 8, 0.6);
+  paintLoc(c, g, P, sc);
+  paintLocMarks(c, g, P);
+  const d = loc.d;
+  if (loc.trail.length > 1) {
+    c.strokeStyle = 'rgba(255,255,255,.45)'; c.lineWidth = 2.5; c.beginPath();
+    loc.trail.forEach((p, k) => { const [x, y] = P(p); k ? c.lineTo(x, y) : c.moveTo(x, y); });
+    c.stroke();
+  }
+  if (d) {
+    const target = P(locCarPt(g, d.L0 || 0, d.S));
+    const dt = Math.min(0.25, Math.max(0.001, (now - lastT) / 1000)), a = 1 - Math.exp(-dt / 0.06);
+    if (!loc.car || Math.hypot(target[0] - loc.car[0], target[1] - loc.car[1]) > W * 0.3) loc.car = target.slice();
+    else { loc.car[0] += (target[0] - loc.car[0]) * a; loc.car[1] += (target[1] - loc.car[1]) * a; }
+    const [x, y] = loc.car, r = Math.max(6, Math.min(10, LOC.LW * sc * 0.5));
+    c.beginPath(); c.arc(x, y, r * 1.7, 0, 2 * Math.PI); c.lineWidth = 3; c.strokeStyle = '#ffd700'; c.stroke();
+    c.beginPath(); c.arc(x, y, r, 0, 2 * Math.PI); c.fillStyle = ZONE_INK[(d.Z | 0) % ZONE_INK.length]; c.fill();
+    c.lineWidth = 1.5; c.strokeStyle = '#151a23'; c.stroke();
+    const txt = `${(d.V || 0).toFixed(1)} m/s`;
+    c.font = '700 13px system-ui,sans-serif'; c.textAlign = 'center'; c.textBaseline = 'bottom';
+    c.lineWidth = 3; c.strokeStyle = '#151a23'; c.strokeText(txt, x, y - r * 1.7 - 2);
+    c.fillStyle = '#ffffff'; c.fillText(txt, x, y - r * 1.7 - 2);
+  }
+}
+const cvLocPrev = $('locPrev');
+function drawLocPreview(){
+  if (!$('locCrsBox').open) return;
+  const [c, W, H] = prep(cvLocPrev);
+  const g = locEd.g;
+  if (!g) {
+    c.fillStyle = '#9aa6b8'; c.font = '13px system-ui,sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText('部品を並べると、ここに形が出ます', W / 2, H / 2);
+    return;
+  }
+  const box = {...g.box};
+  const [ex, ey] = locPt(g, g.P.length - 1, 1, 0);
+  box.x0 = Math.min(box.x0, ex - 0.2); box.x1 = Math.max(box.x1, ex + 0.2); box.y0 = Math.min(box.y0, ey - 0.2); box.y1 = Math.max(box.y1, ey + 0.2);
+  const {sc, P} = fitView(box, W, H, 8, 0.8);
+  paintLoc(c, g, P, sc);
+  if (g.gap > 0.03) {   // とじていない: 終わりの所に印
+    const [px, py] = P([ex, ey]);
+    c.beginPath(); c.arc(px, py, 6, 0, 2 * Math.PI); c.fillStyle = '#ffb02e'; c.fill();
+  }
+}
+
+function drawLocStats(){
+  const d = loc.d, g = loc.g;
+  if (!d) { for (const id of ['lRun', 'lLap', 'lLane', 'lV', 'lS', 'lSec', 'lPwm', 'lPsi', 'lG']) put(id, null); }
+  else {
+    put('lRun', ['停止中', '走行中', '手押し'][d.RUN | 0] || '-', 0);
+    const nLc = g ? g.nLc : 1, per = nLc % 3 ? 3 : 1, cc = Math.max(0, d.C | 0);
+    put('lLap', `${Math.floor(cc / per) + 1}`, 0, per > 1 ? `周目 ${cc % per + 1}/3` : '周目');
+    put('lLane', LANE_NAME[d.LN | 0] || '-', 0);
+    put('lV', d.V, 2, 'm/s');
+    const lay = g ? g.lays[((d.L0 | 0) % 3 + 3) % 3] : null;
+    put('lS', d.S, 2, lay ? `m / ${lay.T.toFixed(2)}` : 'm');
+    put('lSec', lay ? locSection(g, lay, d.S) : '-', 0);
+    put('lPwm', String(d.PWM | 0), 0, (d.RUN | 0) === 1 ? ZONE_NAME[d.Z | 0] || '' : ((d.RUN | 0) === 2 ? `${ZONE_NAME[d.Z | 0] || ''}（モーター停止）` : ''));
+    put('lPsi', d.PSI, 0, '°');
+    put('lG', d.G, 1, 'm/s');
+  }
+  // スロープの減速（学習）とジャイロ
+  let t = '';
+  if (d) {
+    const how = loc.cfg && !loc.cfg.AL ? '固定' : '自動学習';
+    if ((d.BJ | 0) >= 0 && 'BF' in d) t = (d.AV > 0 ? `スロープ: 進入 ${d.AV.toFixed(2)} m/s → 減速開始 ${d.BF.toFixed(1)} m 手前（${how}）`
+                                                   : `スロープ: 減速開始 ${d.BF.toFixed(1)} m 手前（${how}。進入の速さはまだ測っていません）`);
+    const gz = loc.hist.reduce((m, h) => Math.max(m, Math.abs(h.GZ || 0)), 0);
+    t += `${t ? '　' : ''}ジャイロ: 最大 ${Math.round(gz * 180 / Math.PI)}°/s（上限 2000）${gz > 30 ? '　★限界に近い（向きが狂うおそれ）' : ''}`;
+  }
+  $('locInfo').textContent = t;
+  // 開始レーンのボタン（分かるとき）
+  $('quick').querySelectorAll('button[aria-pressed]').forEach((b, i) => b.setAttribute('aria-pressed', String(loc.startLane === i)));
+}
+
+// この 10 秒のグラフ（sets: {key, ink, lo, hi}。右の目もりは 2 つ目が 1 つ目とちがう範囲のとき）
+function drawHist(cv, sets){
+  const [c, W, H] = prep(cv);
+  c.fillStyle = '#1b212c'; c.fillRect(0, 0, W, H);
+  const L = 34, R = 34, T = 8, B = 18, pw = W - L - R, ph = H - T - B;
+  const hs = loc.hist, tEnd = hs.length ? hs[hs.length - 1].T : 0;
+  c.strokeStyle = '#414b5a'; c.lineWidth = 1; c.font = '11px system-ui,sans-serif';
+  for (const f of [0, .5, 1]) { const y = T + ph - ph * f; c.beginPath(); c.moveTo(L, y); c.lineTo(L + pw, y); c.stroke(); }
+  const lbl = (s, side) => {
+    c.fillStyle = s.ink; c.textAlign = side ? 'left' : 'right';
+    for (const f of [0, .5, 1]) { const v = s.lo + (s.hi - s.lo) * f; c.fillText(Math.abs(v) >= 10 || v === 0 ? v.toFixed(0) : v.toFixed(1), side ? L + pw + 4 : L - 4, T + ph - ph * f + 4); }
+  };
+  lbl(sets[0], 0);
+  if (sets[1] && (sets[1].lo !== sets[0].lo || sets[1].hi !== sets[0].hi)) lbl(sets[1], 1);
+  c.fillStyle = '#7f8a9c'; c.textAlign = 'center';
+  for (const sec of [-10, -5, 0]) c.fillText(sec ? `${sec} 秒` : '今', L + pw * (sec + 10) / 10, H - 4);
+  if (!hs.length) { c.fillStyle = '#9aa6b8'; c.textAlign = 'left'; c.fillText('データを待っています…', L + 6, T + 16); return; }
+  c.lineWidth = 1.8;
+  for (const s of sets) {
+    c.strokeStyle = s.ink; c.beginPath();
+    hs.forEach((h, k) => {
+      const x = L + pw * (1 + (h.T - tEnd) / 10000), v = Math.max(s.lo, Math.min(s.hi, h[s.key] || 0));
+      const y = T + ph - ph * (v - s.lo) / (s.hi - s.lo);
+      k ? c.lineTo(x, y) : c.moveTo(x, y);
+    });
+    c.stroke();
+  }
+}
+const cvLV = $('lgV'), cvLW = $('lgW');
+function drawLocGraphs(){
+  const hs = loc.hist;
+  const vmax = Math.max(4, Math.ceil(hs.reduce((m, h) => Math.max(m, h.V || 0), 0) * 1.15));
+  drawHist(cvLV, [{key: 'V', ink: '#5aa9ff', lo: 0, hi: vmax}, {key: 'PWM', ink: '#ffb02e', lo: 0, hi: 255}]);
+  const m = Math.max(10, Math.ceil(hs.reduce((a, h) => Math.max(a, Math.abs(h.W || 0), Math.abs(h.P || 0)), 0) * 1.15));
+  drawHist(cvLW, [{key: 'W', ink: '#ff6b6b', lo: -m, hi: m}, {key: 'P', ink: '#2fd3a0', lo: -m, hi: m}]);
+}
+
+new ResizeObserver(() => { dirty = true; bDirty = true; locPrevDirty = true; }).observe(document.body);
 function frame(now){
   // 車の印はなめらかに動かすので、つないでいる間は毎回描く。グラフはデータが来たときだけ
-  if (link || dirty) drawCourse(now);
-  if (dirty) { drawProb(); for (const k in cvSens) drawSens(k); drawStats(); dirty = false; }
+  if (link || dirty) (mode === 'loc' ? drawLocMain(now) : drawCourse(now));
+  if (dirty) {
+    if (mode === 'loc') { drawLocGraphs(); drawLocStats(); }
+    else { drawProb(); for (const k in cvSens) drawSens(k); drawStats(); }
+    dirty = false;
+  }
   if (bDirty) { drawBuilder(); bDirty = false; }
+  if (locPrevDirty) { drawLocPreview(); locPrevDirty = false; }
   lastT = now;
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 
 if (!window.isSecureContext) note('このページは https か localhost で開いてください（そうでないと Bluetooth が使えません）。デモは使えます。');
+else if (IS_IOS && !navigator.bluetooth) note('iPhone の Safari・Chrome では Bluetooth が使えません。M5 には「Bluefy」など Bluetooth が使えるブラウザのアプリでこのページを開くと、つながるはずです（Nano・Pico W は iPhone ではつなげません）。デモは使えます。');
 if ('serviceWorker' in navigator && window.isSecureContext && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 </script>

@@ -1,6 +1,6 @@
 // ミニ四駆AI モニター: 一度ひらいたら、電波がないところ（コースのある店など）でもひらけるようにする
 // いつもはネットから新しいものを取り、取れないときだけ、前に保存したものを使う
-const CACHE = 'mini4wd-monitor-v5';
+const CACHE = 'mini4wd-monitor-v7';
 const FILES = ['./', './index.html', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', e => {
